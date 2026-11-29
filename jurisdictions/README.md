@@ -90,3 +90,45 @@ missing-evidence handoffs, source injection resistance and BC/SK isolation.
 
 Live bulk acquisition, Search publication, agent creation and cloud/public
 deployment remain separate approval-gated operations.
+
+## CI/CD per government
+
+BC workflows and check names are unchanged. Each additional government adds
+jobs or thin caller workflows; the shared logic lives in reusable pieces.
+
+| Stage | What runs | Workflow |
+|---|---|---|
+| Pack check | Manifest, brand, content, rights SHA-256, rights expiry, `.gitattributes` | `node scripts/jurisdiction-check.mjs [ids] [--json] [--warn-days=N]` in `automation-validation.yml` |
+| PR CI | Type check and build, browser E2E (desktop and mobile), API and web containers | `web-sk`, `browser-sk` and `containers-sk` jobs |
+| Deploy | Build and push images, scoped `az containerapp update`, capabilities smoke test, cache-busted page checks, automatic rollback | `deploy-sk.yml` (push to `main`, or dispatch with rollback digests) calls `deploy-jurisdiction.yml` |
+| Post-deploy AI | Grounded answers cite only official domains; no cross-government links; no system prompt disclosure | `jurisdiction-ai-checks.yml`, using `jurisdictions/<id>/evaluation/live-cases.json` |
+| Monitoring | Read-only availability every 6 hours; live AI cases daily | `jurisdiction-ai-checks.yml` schedules |
+| Indexing | `rights-status`, `acquire`, `publish-plan`, `publish` | `index-sk.yml` (dispatch only) |
+| Rights | Opens or updates an issue 14 days before a rights review expires | `rights-expiry.yml` (daily) |
+
+Run the AI checks locally:
+
+```powershell
+node scripts/verify-jurisdiction-chat.mjs --url=https://<front-door-host>/ --jurisdiction=sk --live-approved
+```
+
+### Enabling Saskatchewan deployment
+
+1. Create a GitHub environment named `sk-poc`.
+2. Add an Entra federated credential for
+   `repo:<owner>/<repo>:environment:sk-poc` to the deploying identity, with
+   `AcrPush` on the registry and Container Apps contributor rights on both apps.
+3. Set these `sk-poc` environment variables: `AZURE_CLIENT_ID`,
+   `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`,
+   `AZURE_REGISTRY_NAME`, `AZURE_API_APP`, `AZURE_WEB_APP`, `PUBLIC_BASE_URL`,
+   `AZURE_SEARCH_ENDPOINT` and `AZURE_SEARCH_INDEX`.
+4. Set the repository variable `SK_DEPLOY_ENABLED=1`. Until it is set, the
+   deploy and scheduled AI checks are skipped.
+
+### Adding another government
+
+Create `jurisdictions/<id>/` (manifest, brand, content, prompts, rights and
+`evaluation/live-cases.json`), add `<id>` jobs beside the SK ones, copy
+`deploy-sk.yml` and `index-sk.yml` with the new id and environment, add the id
+to the `jurisdiction-ai-checks.yml` choice list, then register the new workflow
+names in `scripts/tests/ci-workflows.test.mjs`.

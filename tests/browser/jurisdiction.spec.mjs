@@ -21,18 +21,19 @@ test.describe("selected government presentation", () => {
       expect(await identity.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe("rgb(255, 255, 255)");
       expect(await page.getByRole("button", { name: "Menu", exact: true }).evaluate((element) => getComputedStyle(element).backgroundColor))
         .toBe(theme === "dark" ? "rgb(251, 221, 64)" : "rgb(4, 106, 56)");
-      await expect(page.locator(".pilot-notice")).toContainText("not an official Government of Saskatchewan service");
+      await expect(page.locator(".pilot-notice")).toHaveCount(0);
+      await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /not an official Government of Saskatchewan service/u);
       await expect(page.locator(".hero-photograph img")).toHaveAttribute("src", "/images/sk/saskatchewan-fields-1600.webp");
-      await expect(page.getByText(/Guided plans and fictional resident profiles are not available/u)).toBeVisible();
+      await expect(page.getByRole("region", { name: "Example questions" })).toBeVisible();
       await expect(page.locator("body")).not.toContainText(/British Columbia|Service BC|ICBC|BCID/u);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-      await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "/pilot-icon.svg");
+      await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "/favicon-saskatchewan.ico");
       expect((await page.request.get("/brand/bc-logo-horizontal-transparent.png")).status()).toBe(404);
       expect((await page.request.get("/favicon.ico")).status()).toBe(404);
     }
     for (const route of ["/services", "/about", "/how-it-works", "/sources", "/credits", "/chat"]) {
       await page.goto(route);
-      await expect(page.locator(".pilot-notice")).toContainText("not an official");
+      if (route === "/about") await expect(page.locator(".document-lead")).toContainText("not an official Government of Saskatchewan service");
       await expect(page.locator("body")).not.toContainText(/British Columbia|Service BC|ICBC|BCID/u);
     }
     await page.goto("/services");

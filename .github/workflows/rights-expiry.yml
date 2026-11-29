@@ -1,0 +1,57 @@
+name: Gov Platform - Source Rights Expiry Watch
+run-name: >-
+  Gov Platform - Source Rights Expiry Watch | ${{ github.event_name }} | ${{ github.ref_name }}
+
+on:
+  schedule:
+    - cron: "17 14 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: rights-expiry
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Gov Platform - Check Every Jurisdiction's Rights Expiry
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check packs and open or update one issue per jurisdiction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/jurisdiction-check.mjs --json --warn-days=14 > report.json || true
+          node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            const { jurisdictions } = JSON.parse(readFileSync("report.json", "utf8"));
+            const due = jurisdictions.filter((j) => j.errors.length || j.warnings.length);
+            writeFileSync("due.json", JSON.stringify(due));
+          '
+          for id in $(node -e 'for (const j of require("./due.json")) console.log(j.id)'); do
+            title="Source rights review needs renewal: $id"
+            body=$(node -e '
+              const j = require("./due.json").find((x) => x.id === process.argv[1]);
+              console.log([
+                `Jurisdiction \`${j.id}\` source rights need attention.`, "",
+                `- Expires: ${j.expiresAt ?? "unknown"} (${j.daysRemaining ?? "?"} day(s) remaining)`,
+                ...j.errors.map((m) => `- Error: ${m}`), ...j.warnings.map((m) => `- Warning: ${m}`), "",
+                "Renew the review in `jurisdictions/" + j.id + "/ingestion/rights/`, update the deployment pin, then redeploy.",
+              ].join("\n"));' "$id")
+            existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+            if [ -n "$existing" ]; then gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+            else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
+          done
+          {
+            echo "### Source rights expiry"
+            node -e 'for (const j of require("./report.json").jurisdictions) console.log(`- ${j.id}: ${j.expiresAt ?? "no reviewed rights"} ${j.daysRemaining ?? ""}${j.errors.length ? " (errors)" : ""}`)'
+          } >> "$GITHUB_STEP_SUMMARY"

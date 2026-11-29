@@ -22,6 +22,11 @@ const operations = {
   "foundry-evals.yml": "BC Gov App - Foundry Evals (Relevance & Task Outcomes)",
   "official-source-collection.yml": "BC Gov Sources - Collection",
   "pyrit-ai-red-teaming.yml": "PyRIT - AI red teaming",
+  "deploy-jurisdiction.yml": "Gov Platform - Jurisdiction Deployment",
+  "deploy-sk.yml": "SK Gov App - Azure Deployment",
+  "index-sk.yml": "SK Gov Sources - Indexing",
+  "rights-expiry.yml": "Gov Platform - Source Rights Expiry Watch",
+  "jurisdiction-ai-checks.yml": "Gov Platform - Jurisdiction AI Checks",
 };
 const agents = {
   "conversation-regression.md": "BC Gov Agents - PR Conversation QA",
@@ -77,19 +82,19 @@ test("ordinary CI runs once per PR update and on main pushes with read-only perm
     const jobs = section(text, "jobs");
     const count = [...jobs.matchAll(/^  [\w-]+:\n/gm)].length;
     assert.ok(count > 0, file);
-    assert.equal([...jobs.matchAll(/^    name: (?:BC Gov|PyRIT -) .+$/gm)].length, count, file);
+    assert.equal([...jobs.matchAll(/^    name: (?:BC Gov|SK Gov|PyRIT -) .+$/gm)].length, count, file);
   }
 });
 
+const jobBlocks = (text) => section(text, "jobs").split(/\n(?=  [\w-]+:\n)/).slice(1);
+
 test("expanded CI check names identify components instead of matrix commands and paths", () => {
-  const names = Object.keys(ci).flatMap((file) => {
-    const text = source(file);
-    return [...text.matchAll(/^    name: (.+)$/gm)].flatMap(([, name]) =>
+  const names = Object.keys(ci).flatMap((file) => jobBlocks(source(file)).flatMap((job) =>
+    [...job.matchAll(/^    name: (.+)$/gm)].flatMap(([, name]) =>
       name.includes("${{ matrix.label }}")
-        ? [...text.matchAll(/^            label: (.+)$/gm)].map(([, label]) =>
+        ? [...job.matchAll(/^            label: (.+)$/gm)].map(([, label]) =>
           name.replace("${{ matrix.label }}", label))
-        : [name]);
-  });
+        : [name])));
   assert.deepEqual(names.sort(), [
     "BC Gov Automation - Tooling Tests",
     "BC Gov Web - Unit & Component Tests",
@@ -103,6 +108,10 @@ test("expanded CI check names identify components instead of matrix commands and
     "BC Gov Automation - Compile & Validate Workflows",
     "PyRIT - Offline threat checks",
     "PyRIT - Local data and setup contracts",
+    "SK Gov Web - Type Check & Build",
+    "SK Gov App - Browser E2E (Desktop & Mobile)",
+    "SK Gov App - API Container",
+    "SK Gov App - Web Container",
   ].sort());
 });
 
@@ -186,13 +195,18 @@ test("browser CI retains all four offline profiles and failure evidence", () => 
 
 test("container CI retains all three offline target-platform smoke checks and never publishes", () => {
   const containers = source("ci-containers.yml");
-  assert.deepEqual([...containers.matchAll(/- component: (.+)$/gm)].map(([, component]) => component),
+  const [bcJob, skJob] = jobBlocks(containers);
+  assert.deepEqual([...bcJob.matchAll(/- component: (.+)$/gm)].map(([, component]) => component),
     ["api", "web", "ingestion"]);
+  assert.deepEqual([...skJob.matchAll(/- component: (.+)$/gm)].map(([, component]) => component),
+    ["api", "web"]);
+  assert.ok(skJob.includes("--build-arg JURISDICTION=sk"));
   for (const dockerfile of ["apps/api/Dockerfile", "apps/web/Dockerfile", "ingestion/Dockerfile"]) {
     assert.ok(containers.includes(`dockerfile: ${dockerfile}`));
   }
   assert.ok(containers.includes("docker build --platform linux/amd64"));
-  assert.equal([...containers.matchAll(/docker run --rm --network none/g)].length, 3);
+  assert.equal([...bcJob.matchAll(/docker run --rm --network none/g)].length, 3);
+  assert.equal([...skJob.matchAll(/docker run --rm --network none/g)].length, 2);
   assert.doesNotMatch(containers, /docker (?:push|login)|azd deploy|--push/);
 });
 

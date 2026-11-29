@@ -1,0 +1,50 @@
+name: SK Gov App - Azure Deployment
+run-name: >-
+  SK Gov App - Azure Deployment | ${{ github.event_name }} | ${{ github.ref_name }}
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "jurisdictions/sk/**"
+      - "jurisdictions/schema/**"
+      - "scripts/jurisdiction-check.mjs"
+      - ".github/workflows/deploy-sk.yml"
+      - ".github/workflows/deploy-jurisdiction.yml"
+  workflow_dispatch:
+    inputs:
+      rollback_api_image:
+        description: Optional API image digest to roll back to (blank keeps the current API image when rolling back the web only)
+        type: string
+        default: ""
+      rollback_web_image:
+        description: Optional web image digest to roll back to
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-sk
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: SK Gov App - Deploy
+    if: vars.SK_DEPLOY_ENABLED == '1'
+    uses: ./.github/workflows/deploy-jurisdiction.yml
+    with:
+      jurisdiction: sk
+      environment: sk-poc
+      rollback_api_image: ${{ inputs.rollback_api_image || '' }}
+      rollback_web_image: ${{ inputs.rollback_web_image || '' }}
+  ai-checks:
+    name: SK Gov App - Post-deploy AI checks
+    needs: deploy
+    uses: ./.github/workflows/jurisdiction-ai-checks.yml
+    with:
+      jurisdiction: sk
+      live: true

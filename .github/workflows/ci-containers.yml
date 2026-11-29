@@ -84,3 +84,55 @@ jobs:
           assert report["status"] == "review-only"
           assert report["publishedDocuments"] == 0
           PY
+
+  containers-sk:
+    name: SK Gov App - ${{ matrix.label }} Container
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - component: api
+            label: API
+            dockerfile: apps/api/Dockerfile
+          - component: web
+            label: Web
+            dockerfile: apps/web/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Saskatchewan image for the Azure target architecture
+        run: |
+          docker build --platform linux/amd64 --tag "sk-pilot-${{ matrix.component }}:check" --file "${{ matrix.dockerfile }}" \
+            --build-arg JURISDICTION=sk \
+            --build-arg OPERATION_RIGHTS_REVIEW_SHA256="$(sha256sum jurisdictions/sk/ingestion/rights/review.json | cut -d' ' -f1)" .
+      - name: Check the Saskatchewan API package and disconnected safety
+        if: matrix.component == 'api'
+        run: |
+          docker run --rm --network none --entrypoint python -i sk-pilot-api:check - <<'PY'
+          import os
+          from fastapi.testclient import TestClient
+          from bc_api.config import Settings
+          from bc_api.main import create_app
+          assert os.getuid() == 10001
+          assert os.environ["BAKED_JURISDICTION"] == "sk"
+          with TestClient(create_app(Settings(app_env="production")), base_url="http://localhost") as client:
+              assert client.get("/healthz").status_code == 200
+              assert client.get("/api/catalog").status_code == 503
+          with TestClient(create_app(Settings(app_env="development")), base_url="http://localhost") as client:
+              assert client.get("/api/catalog").json()["jurisdiction"] == "sk"
+              capabilities = client.get("/api/capabilities").json()
+              assert capabilities["jurisdiction"] == "sk"
+              assert capabilities["guidedJourneysAvailable"] is False
+              assert capabilities["aiConfigured"] is False
+              assert capabilities["sourcePolicyStatus"] == "reviewed-operation-grants"
+          PY
+      - name: Check the Saskatchewan web stamp and excluded BC assets
+        if: matrix.component == 'web'
+        run: |
+          docker run --rm --network none --entrypoint node sk-pilot-web:check --input-type=module -e '
+            import assert from "node:assert/strict";
+            import fs from "node:fs";
+            assert.equal(process.getuid(), 1001);
+            assert.equal(JSON.parse(fs.readFileSync("jurisdiction.json", "utf8")).id, "sk");
+            assert.ok(!fs.existsSync("node_modules/@bcgov"));
+            assert.ok(!fs.existsSync("public/brand/bc-logo-horizontal-transparent.png"));
+          '

@@ -1,0 +1,79 @@
+name: Gov Platform - Jurisdiction AI Checks
+run-name: >-
+  Gov Platform - Jurisdiction AI Checks | ${{ inputs.jurisdiction || 'sk' }} | ${{ github.event_name }}
+
+on:
+  schedule:
+    # Read-only availability probe every 6 hours; live AI checks once a day.
+    - cron: "7 */6 * * *"
+    - cron: "43 15 * * *"
+  workflow_dispatch:
+    inputs:
+      jurisdiction:
+        description: Jurisdiction pack to check
+        type: choice
+        options: [sk]
+        default: sk
+      live:
+        description: Send the pack's synthetic live cases (grounding, cross-jurisdiction leakage, prompt injection)
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      jurisdiction:
+        type: string
+        required: true
+      live:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jurisdiction-ai-checks-${{ inputs.jurisdiction || 'sk' }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Gov Platform - AI checks (${{ inputs.jurisdiction || 'sk' }})
+    if: github.event_name != 'schedule' || vars.SK_DEPLOY_ENABLED == '1'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.jurisdiction || 'sk' }}-poc
+    timeout-minutes: 20
+    env:
+      JURISDICTION: ${{ inputs.jurisdiction || 'sk' }}
+      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      LIVE: ${{ (github.event_name == 'schedule' && github.event.schedule == '43 15 * * *') || (github.event_name != 'schedule' && inputs.live) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Run availability and AI checks
+        shell: bash
+        run: |
+          [[ -n "$PUBLIC_BASE_URL" ]] || { echo "::error::Set PUBLIC_BASE_URL on the $JURISDICTION-poc environment."; exit 1; }
+          args=(--url="${PUBLIC_BASE_URL%/}/" --jurisdiction="$JURISDICTION")
+          [[ "$LIVE" == "true" ]] && args+=(--live-approved)
+          set +e
+          node scripts/verify-jurisdiction-chat.mjs "${args[@]}" > report.json
+          status=$?
+          set -e
+          cat report.json
+          {
+            echo "## $JURISDICTION AI checks ($([[ "$LIVE" == "true" ]] && echo live || echo read-only))"
+            echo '```json'
+            cat report.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai-checks-${{ env.JURISDICTION }}-${{ github.run_attempt }}
+          path: report.json
+          if-no-files-found: ignore
+          retention-days: 30

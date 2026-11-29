@@ -9,6 +9,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertReviewedSourcePolicy, contentPath, jurisdictionEnvironment, jurisdictionId, loadJurisdiction } from "../jurisdiction.mjs";
 import { deploymentBlockers } from "../azure-preflight.mjs";
 import { webDistDirectory } from "../runtime.mjs";
+import { checkGitAttributes, checkJurisdiction } from "../jurisdiction-check.mjs";
+
+const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 function reviewedSkEnvironment() {
   const pack = loadJurisdiction("sk");
@@ -124,4 +127,28 @@ test("pack loading rejects unknown approval statuses and foreign review locators
     writePolicy({ ...pack.sourcePolicy, approvalStatus: "reviewed-operation-grants", operationReview });
     assert.throws(() => loadJurisdiction("sk", directory), /review|selected jurisdiction/u);
   }
+});
+
+test("pack check enforces rights evidence bytes, expiry and the byte-exact attribute rule", (t) => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "jurisdiction-check-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  cpSync(path.join(repositoryRoot, "jurisdictions", "sk"), path.join(directory, "jurisdictions", "sk"), { recursive: true });
+  cpSync(path.join(repositoryRoot, "apps", "web", "brand-assets", "sk"), path.join(directory, "apps", "web", "brand-assets", "sk"), { recursive: true });
+  const reviewFile = path.join(directory, "jurisdictions", "sk", "ingestion", "rights", "review.json");
+  const review = JSON.parse(readFileSync(reviewFile, "utf8"));
+  const expires = new Date(review.expiresAt);
+  const day = 86_400_000;
+
+  const healthy = checkJurisdiction("sk", { repositoryRoot: directory, now: new Date(expires - 30 * day) });
+  assert.deepEqual([healthy.errors, healthy.warnings], [[], []]);
+  assert.match(checkJurisdiction("sk", { repositoryRoot: directory, now: new Date(expires - 5 * day) }).warnings.join(), /expires in 5 day/u);
+  assert.match(checkJurisdiction("sk", { repositoryRoot: directory, now: new Date(expires.getTime() + day) }).errors.join(), /expired/u);
+
+  const evidence = path.join(path.dirname(reviewFile), review.evidence[0].file);
+  writeFileSync(evidence, `${readFileSync(evidence, "utf8")}\r\n`);
+  assert.match(checkJurisdiction("sk", { repositoryRoot: directory, now: new Date(expires - 30 * day) }).errors.join(), /bytes do not match/u);
+
+  assert.equal(checkGitAttributes(directory).length, 1);
+  writeFileSync(path.join(directory, ".gitattributes"), "jurisdictions/*/ingestion/rights/** -text\n");
+  assert.deepEqual(checkGitAttributes(directory), []);
 });

@@ -50,7 +50,8 @@ export default defineConfig({
       WEBIQ_ENABLED: "false",
       FOUNDRY_IQ_ENABLED: "false",
       FOUNDRY_RESEARCH_AGENT: "",
-      SYNTHETIC_CONTEXT_ENABLED: "true",
+      // Synthetic context is registered only for the BC pack.
+      SYNTHETIC_CONTEXT_ENABLED: (process.env.JURISDICTION || "bc") === "bc" ? "true" : "false",
       CONVERSATION_DISCOVERY_ENABLED: discovery ? "true" : "false",
       CONVERSATION_DISCOVERY_PRIVACY_REVIEWED: "false",
       AI_CONVERSATION_ENABLED: aiConversation ? "true" : "false",

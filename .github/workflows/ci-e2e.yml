@@ -59,3 +59,40 @@ jobs:
           name: browser-failure-evidence
           path: test-results
           retention-days: 7
+
+  browser-sk:
+    name: SK Gov App - Browser E2E (Desktop & Mobile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install locked app dependencies and Chromium
+        run: |
+          python -m venv apps/api/.venv
+          apps/api/.venv/bin/python -m pip install -r apps/api/requirements.lock -e apps/api
+          npm ci
+          npm --prefix apps/web ci
+          npx --no-install playwright install --with-deps chromium
+      - name: Pin the reviewed Saskatchewan rights record
+        run: echo "OPERATION_RIGHTS_REVIEW_SHA256=$(sha256sum jurisdictions/sk/ingestion/rights/review.json | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Saskatchewan presentation
+        run: npx --no-install playwright test tests/browser/jurisdiction.spec.mjs
+        env:
+          JURISDICTION: sk
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Upload browser failure evidence
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-failure-evidence-sk
+          path: test-results
+          retention-days: 7
