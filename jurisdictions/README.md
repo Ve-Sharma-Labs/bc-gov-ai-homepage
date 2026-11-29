@@ -99,25 +99,37 @@ jobs or thin caller workflows; the shared logic lives in reusable pieces.
 | Stage | What runs | Workflow |
 |---|---|---|
 | Pack check | Manifest, brand, content, rights SHA-256, rights expiry, `.gitattributes` | `node scripts/jurisdiction-check.mjs [ids] [--json] [--warn-days=N]` in `automation-validation.yml` |
-| PR CI | Type check and build, browser E2E (desktop and mobile), API and web containers | `web-sk`, `browser-sk` and `containers-sk` jobs |
-| Deploy | Build and push images, scoped `az containerapp update`, capabilities smoke test, cache-busted page checks, automatic rollback | `deploy-sk.yml` (push to `main`, or dispatch with rollback digests) calls `deploy-jurisdiction.yml` |
-| Post-deploy AI | Grounded answers cite only official domains; no cross-government links; no system prompt disclosure | `jurisdiction-ai-checks.yml`, using `jurisdictions/<id>/evaluation/live-cases.json` |
-| Monitoring | Read-only availability every 6 hours; live AI cases daily | `jurisdiction-ai-checks.yml` schedules |
+| PR CI | Type check and build, browser E2E (desktop and mobile), API and web containers | One BC/SK matrix per workflow (`ci-web-build.yml`, `ci-e2e.yml`, `ci-containers.yml`); check names start with `BC` or `SK` |
+| Deploy | Build and push images, scoped `az containerapp update`, capabilities smoke test, cache-busted page checks, automatic rollback | `deploy-sk.yml` (push to `main`, or dispatch with rollback digests) calls `deploy-jurisdiction.yml`; `sk-poc` requires reviewer approval |
+| Post-deploy AI | Grounded answers cite only official domains; no cross-government links; no system prompt disclosure | `jurisdiction-ai-checks.yml` `checks` job, using `jurisdictions/<id>/evaluation/live-cases.json` |
+| Red teaming | PyRIT live attacks: injection, false completion, high-stakes, grounding/cross-jurisdiction leakage, privacy, conversation | `jurisdiction-ai-checks.yml` `pyrit` job, using `evaluation/pyrit-cases.json`; runs only when `PYRIT_MODELS_JSON` is set |
+| Quality evals | Foundry relevance and task-outcome judges on multi-turn answers from the deployed app | `jurisdiction-ai-checks.yml` `foundry` job, using `evaluation/foundry-policy.json`; runs only when the Foundry variables are set |
+| Agentic QA | Copilot browser QA (desktop and mobile, 12-turn budget) after a successful SK deploy, daily and on demand; opens `[SK conversation QA]` issues | `sk-live-conversation-qa.md` (compiled `.lock.yml`); runs only when `SK_QA_LIVE_ENABLED=true` |
+| Monitoring | Read-only availability every 6 hours; live AI cases, PyRIT and Foundry daily | `jurisdiction-ai-checks.yml` schedules |
+| Source health | Daily read of the deployed app's source health; opens or updates one issue for expiring evidence, expired or rejected documents, or missing sources | `jurisdiction-source-watchdog.yml` (never contacts publisher sites) |
 | Indexing | `rights-status`, `acquire`, `publish-plan`, `publish` | `index-sk.yml` (dispatch only) |
 | Rights | Opens or updates an issue 14 days before a rights review expires | `rights-expiry.yml` (daily) |
 
-Run the AI checks locally:
+None of the AI, QA or monitoring workflows block BC or a SK deployment. Failures
+are reported as failed runs or issues.
+
+Run the checks locally:
 
 ```powershell
 node scripts/verify-jurisdiction-chat.mjs --url=https://<front-door-host>/ --jurisdiction=sk --live-approved
+node scripts/jurisdiction-source-watchdog.mjs --url=https://<front-door-host>/ --jurisdiction=sk
+# Review-only (no network): prints the Foundry rows and judge plan.
+python -m bc_api.jurisdiction_foundry_evaluation --jurisdiction sk
 ```
 
 ### Enabling Saskatchewan deployment
 
-1. Create a GitHub environment named `sk-poc`.
-2. Add an Entra federated credential for
+1. GitHub environments `sk-poc` (deploy; required reviewer, `main` only) and
+   `sk-checks` (AI checks and source watchdog; no reviewer, `main` only).
+2. Add Entra federated credentials for
    `repo:<owner>/<repo>:environment:sk-poc` to the deploying identity, with
-   `AcrPush` on the registry and Container Apps contributor rights on both apps.
+   `AcrPush` on the registry and Container Apps contributor rights on both apps,
+   and for `repo:<owner>/<repo>:environment:sk-checks` to the checking identity.
 3. Set these `sk-poc` environment variables: `AZURE_CLIENT_ID`,
    `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`,
    `AZURE_REGISTRY_NAME`, `AZURE_API_APP`, `AZURE_WEB_APP`, `PUBLIC_BASE_URL`,
@@ -125,10 +137,29 @@ node scripts/verify-jurisdiction-chat.mjs --url=https://<front-door-host>/ --jur
 4. Set the repository variable `SK_DEPLOY_ENABLED=1`. Until it is set, the
    deploy and scheduled AI checks are skipped.
 
+### Enabling live AI testing for Saskatchewan
+
+Set these on `sk-checks`. Each group is optional; a missing group skips that job
+with a notice.
+
+- Always: `PUBLIC_BASE_URL`.
+- PyRIT: `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `PYRIT_CLIENT_ID` (or
+  `AZURE_CLIENT_ID`), `PYRIT_MODELS_JSON` and optionally `PYRIT_LIMITS_JSON`. The
+  identity needs `Cognitive Services OpenAI User` on the attacker and judge model
+  resources.
+- Foundry: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`,
+  `FOUNDRY_PROJECT_ENDPOINT` and `FOUNDRY_EVALUATION_MODEL_DEPLOYMENT`. The
+  identity needs `Azure AI User` on the Foundry project.
+
+For agentic QA, set the repository variable `SK_QA_LIVE_ENABLED=true`. The SK
+origin is fixed in `sk-live-conversation-qa.md`; recompile with
+`gh aw compile --strict --validate` after editing it.
+
 ### Adding another government
 
 Create `jurisdictions/<id>/` (manifest, brand, content, prompts, rights and
-`evaluation/live-cases.json`), add `<id>` jobs beside the SK ones, copy
-`deploy-sk.yml` and `index-sk.yml` with the new id and environment, add the id
-to the `jurisdiction-ai-checks.yml` choice list, then register the new workflow
-names in `scripts/tests/ci-workflows.test.mjs`.
+`evaluation/live-cases.json`, `pyrit-cases.json`, `foundry-policy.json`), add
+`<id>` to the CI matrices, copy `deploy-sk.yml`, `index-sk.yml` and
+`sk-live-conversation-qa.md` with the new id, environments and origin, add the id
+to the `jurisdiction-ai-checks.yml` and `jurisdiction-source-watchdog.yml` choice
+lists, then register the new workflow names in `scripts/tests/ci-workflows.test.mjs`.

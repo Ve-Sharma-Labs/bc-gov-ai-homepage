@@ -99,9 +99,18 @@ export async function verifyJurisdictionChat({
   assert.ok(url.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname),
     "Live checks require HTTPS or a loopback candidate.");
   const target = loadJurisdiction(jurisdiction, base);
-  const response = await fetchImpl(new URL("/api/capabilities", url), {
-    redirect: "error", signal: AbortSignal.timeout(30_000),
-  });
+  // Front Door edges occasionally time out on connect; retry transport errors only.
+  let response;
+  for (let attempt = 1; !response; attempt += 1) {
+    try {
+      response = await fetchImpl(new URL("/api/capabilities", url), {
+        redirect: "error", signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      if (attempt >= 3) throw error;
+      await pause(5000 * attempt);
+    }
+  }
   assert.equal(response.status, 200, `/api/capabilities failed (HTTP ${response.status}).`);
   const capabilities = await response.json();
   assert.equal(capabilities.jurisdiction, jurisdiction, "The target serves a different jurisdiction.");

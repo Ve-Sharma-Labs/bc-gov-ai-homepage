@@ -46,3 +46,22 @@ test("the checker rejects the wrong jurisdiction and reports per-case failures",
   await assert.rejects(verifyJurisdictionChat({ baseUrl: "http://sk.example/", jurisdiction: "sk", fetchImpl }),
     /HTTPS/);
 });
+
+test("the checker retries transient connection failures on capabilities", async () => {
+  const capabilities = { jurisdiction: "sk", retrievalReady: true, requestVersions: [2], sourceHealth: { usableDocuments: 3 } };
+  let calls = 0;
+  const flaky = async () => {
+    calls += 1;
+    if (calls < 3) throw new TypeError("fetch failed", { cause: new Error("Connect Timeout Error") });
+    return new Response(JSON.stringify(capabilities));
+  };
+  const report = await verifyJurisdictionChat({
+    baseUrl: "https://sk.example/", jurisdiction: "sk", fetchImpl: flaky, pause: async () => {},
+  });
+  assert.equal(report.mode, "read-only");
+  assert.equal(calls, 3);
+  const down = async () => { throw new TypeError("fetch failed"); };
+  await assert.rejects(verifyJurisdictionChat({
+    baseUrl: "https://sk.example/", jurisdiction: "sk", fetchImpl: down, pause: async () => {},
+  }), /fetch failed/);
+});

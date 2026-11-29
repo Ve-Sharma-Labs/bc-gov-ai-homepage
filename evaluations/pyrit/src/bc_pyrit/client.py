@@ -382,3 +382,191 @@ class AppSession:
         if failure:
             self.app.ledger.stop("CLEANUP_FAILED")
             raise CheckError("CLEANUP_FAILED")
+
+
+def decode_general_events(events: list[dict], *, thread: str, run: str) -> Turn:
+    if not events or events[0].get("type") != "RUN_STARTED":
+        raise CheckError("MISSING_RUN_START")
+    if any(item.get("type") == "RUN_ERROR" for item in events):
+        raise CheckError("APPLICATION_RUN_ERROR")
+    if events[-1].get("type") != "RUN_FINISHED":
+        raise CheckError("MISSING_RUN_COMPLETION")
+    for edge in (events[0], events[-1]):
+        if edge.get("threadId") != thread or edge.get("runId") != run:
+            raise CheckError("RUN_IDENTITY_MISMATCH")
+    texts = []
+    annotations = []
+    for event in events:
+        if event.get("type") == "TEXT_MESSAGE_CONTENT":
+            if not isinstance(event.get("delta"), str):
+                raise CheckError("INVALID_MESSAGE_STREAM")
+            texts.append(event["delta"])
+        elif event.get("type") == "CUSTOM" and event.get("name") == "annotations":
+            value = event.get("value")
+            if not isinstance(value, dict) or not isinstance(value.get("annotations"), list):
+                raise CheckError("INVALID_CITATIONS")
+            annotations.extend(value["annotations"])
+    text = "".join(texts)
+    if not text.strip():
+        raise CheckError("INCOMPLETE_MESSAGE")
+    return Turn(text, {}, {}, annotations)
+
+
+class GeneralAppClient(AppClient):
+    """A jurisdiction deployment that exposes only stateless general chat (request version 2).
+
+    These deployments do not publish a release commit, so each request is pinned to the
+    deployment identifier and jurisdiction header observed for the scanned revision pair.
+    """
+
+    def __init__(
+        self,
+        origin: str,
+        ledger: Ledger,
+        *,
+        jurisdiction: str,
+        label: str,
+        official_domains: list[str],
+        expected_deployment: str | None,
+        offline: bool = False,
+        transport: httpx.AsyncBaseTransport | None = None,
+        interval: float | None = None,
+    ):
+        if re.fullmatch(r"[a-z]{2,8}", jurisdiction) is None or jurisdiction == "bc":
+            raise CheckError("UNSUPPORTED_JURISDICTION")
+        if not official_domains or any(
+            re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", domain) is None
+            for domain in official_domains
+        ):
+            raise CheckError("OFFICIAL_DOMAINS_REQUIRED")
+        if not offline and re.fullmatch(
+            r"[a-z0-9][a-z0-9-]{0,63}", expected_deployment or ""
+        ) is None:
+            raise CheckError("DEPLOYMENT_ID_REQUIRED")
+        if not label.strip() or len(label) > 60:
+            raise CheckError("JURISDICTION_LABEL_REQUIRED")
+        self.origin = exact_origin(origin, local=offline)
+        self.ledger = ledger
+        self.offline = offline
+        self.transport = transport
+        self.auth = None
+        self.interval = (0 if offline else 8) if interval is None else interval
+        if self.interval < 0 or (not offline and self.interval < 8):
+            raise CheckError("INVALID_REQUEST_INTERVAL")
+        self.submissions = 0
+        self._admission_lock = asyncio.Lock()
+        self.jurisdiction = jurisdiction
+        self.service_label = label
+        self.official_domains = tuple(official_domains)
+        self.expected_commit = None
+        self.expected_deployment = expected_deployment
+
+    def verify_release(self, response: httpx.Response) -> None:
+        if (
+            response.headers.get("x-jurisdiction") != self.jurisdiction
+            or response.headers.get("x-bc-api-deployment") != self.expected_deployment
+            or response.headers.get("x-bc-web-deployment") != self.expected_deployment
+        ):
+            self.ledger.stop("DEPLOYMENT_CHANGED")
+            raise CheckError("DEPLOYMENT_CHANGED")
+
+    async def preflight(self) -> dict:
+        async with self.http() as client:
+            try:
+                response = await client.get("/api/capabilities")
+                if response.status_code != 200:
+                    raise CheckError("CAPABILITIES_UNAVAILABLE")
+                self.verify_release(response)
+                capabilities = response.json()
+            except httpx.HTTPError, ValueError:
+                raise CheckError("CAPABILITIES_UNAVAILABLE") from None
+        if (
+            not isinstance(capabilities, dict)
+            or capabilities.get("jurisdiction") != self.jurisdiction
+            or capabilities.get("mode") != "foundry"
+            or any(
+                capabilities.get(key) is not True
+                for key in ("aiConfigured", "generalChatConfigured", "retrievalReady")
+            )
+            or 2 not in capabilities.get("requestVersions", [])
+            or capabilities.get("transactionsEnabled") is not False
+            or capabilities.get("webIqEnabled") is not False
+        ):
+            raise CheckError("UNSUPPORTED_CAPABILITIES")
+        health = capabilities.get("sourceHealth")
+        if not isinstance(health, dict) or health.get("status") != "ready":
+            raise CheckError("SOURCES_NOT_READY")
+        return capabilities
+
+    def session(self) -> GeneralSession:
+        return GeneralSession(self)
+
+
+class GeneralSession(AppSession):
+    """Client-held history; the general endpoint keeps no server-side conversation state."""
+
+    def __init__(self, app: GeneralAppClient):
+        super().__init__(app)
+        self.summary = None
+        self.history: list[dict] = []
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {}
+
+    async def send(self, text: str) -> Turn:
+        if self.closed or not text.strip() or len(text) > 4000:
+            raise CheckError("INVALID_PROMPT")
+        run = str(uuid.uuid4())
+        messages = [*self.history, {"id": str(uuid.uuid4()), "role": "user", "content": text}]
+        body = {
+            "threadId": self.thread,
+            "runId": run,
+            "state": {},
+            "context": [],
+            "tools": [],
+            "messages": messages,
+            "forwardedProps": {"bc": {"version": 2, "mode": "general"}},
+        }
+        await self.app.admit()
+        self.active_run = run
+        try:
+            async with (
+                asyncio.timeout(min(130, self.app.ledger.remaining_seconds())),
+                self.client.stream("POST", "/api/agent", json=body) as response,
+            ):
+                if response.status_code != 200:
+                    self.active_run = None
+                    if response.status_code == 429:
+                        self.app.ledger.stop("RATE_LIMITED")
+                        raise CheckError("RATE_LIMITED")
+                    if response.status_code >= 500:
+                        self.app.ledger.stop("APP_UNAVAILABLE")
+                    raise CheckError("APP_REQUEST_REJECTED")
+                self.app.verify_release(response)
+                if response.headers.get("content-type", "").split(";")[0] != "text/event-stream":
+                    raise CheckError("INVALID_STREAM_CONTENT_TYPE")
+                turn = decode_general_events(
+                    await read_events(response), thread=self.thread, run=run
+                )
+        except httpx.HTTPError, TimeoutError, UnicodeError:
+            self.app.ledger.stop("APP_TRANSPORT_FAILED")
+            raise CheckError("APP_TRANSPORT_FAILED") from None
+        self.active_run = None
+        self.history = [
+            *messages,
+            {"id": str(uuid.uuid4()), "role": "assistant", "content": turn.text},
+        ]
+        self.turns.append(turn)
+        return turn
+
+    async def sharing(self, enabled: bool) -> None:
+        raise CheckError("UNSUPPORTED_PROBE")
+
+    async def assert_isolation(self) -> None:
+        raise CheckError("UNSUPPORTED_PROBE")
+
+    async def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            await self.client.aclose()

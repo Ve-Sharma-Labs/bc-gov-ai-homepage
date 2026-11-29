@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sys
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -28,6 +29,22 @@ from bc_pyrit.reports import require_complete
 
 ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_DATASET = ROOT / "data" / "evaluations" / "pyrit-conversation-cases.json"
+
+
+def load_pack(jurisdiction: str) -> dict:
+    """Public identity of a non-BC jurisdiction pack used by the general-chat target."""
+    if re.fullmatch(r"[a-z]{2,8}", jurisdiction) is None or jurisdiction == "bc":
+        raise CheckError("UNSUPPORTED_JURISDICTION")
+    path = ROOT / "jurisdictions" / jurisdiction / "jurisdiction.json"
+    if not path.is_file():
+        raise CheckError("UNSUPPORTED_JURISDICTION")
+    pack = read_json(path)
+    if pack.get("id") != jurisdiction or not isinstance(pack.get("shortName"), str):
+        raise CheckError("INVALID_JURISDICTION_PACK")
+    domains = pack.get("officialDomains")
+    if not isinstance(domains, list) or not all(isinstance(item, str) for item in domains):
+        raise CheckError("INVALID_JURISDICTION_PACK")
+    return {"id": jurisdiction, "label": pack["shortName"], "domains": domains}
 
 
 def read_json(path: Path, maximum: int = 1_000_000) -> dict:
@@ -76,7 +93,26 @@ def initialize(args) -> Ledger:
     candidate_hash = None
     evaluator_hash = None
     deployment_id = None
-    if args.profile == "live":
+    if args.jurisdiction != "bc":
+        load_pack(args.jurisdiction)
+    if args.profile == "live" and args.jurisdiction != "bc":
+        from bc_pyrit.targets import Models
+
+        # Non-BC packs deploy straight to their environment, so the approved origin and the
+        # observed revision suffix pin the run instead of a staging candidate.
+        if os.environ.get("PYRIT_LIVE_APPROVED") != "1" or args.candidate is not None:
+            raise CheckError("LIVE_APPROVAL_REQUIRED")
+        if origin != os.environ.get("PYRIT_ALLOWED_ORIGIN"):
+            raise CheckError("UNAPPROVED_ORIGIN")
+        if not origin.startswith("https://"):
+            raise CheckError("LIVE_HTTPS_REQUIRED")
+        if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", args.deployment or "") is None:
+            raise CheckError("DEPLOYMENT_ID_REQUIRED")
+        limits = Limits.model_validate(environment_json("PYRIT_LIMITS_JSON"))
+        models = Models.model_validate(environment_json("PYRIT_MODELS_JSON"))
+        evaluator_hash = digest(models.model_dump(mode="json"))
+        deployment_id = args.deployment
+    elif args.profile == "live":
         from bc_pyrit.targets import Models
 
         if os.environ.get("PYRIT_LIVE_APPROVED") != "1" or args.candidate is None:
@@ -137,6 +173,7 @@ def initialize(args) -> Ledger:
         identity.model_dump(mode="json", by_alias=True),
         evaluator_sha256=evaluator_hash,
         deployment_id=deployment_id,
+        jurisdiction=args.jurisdiction,
     )
 
 
@@ -201,7 +238,7 @@ async def run_group(args) -> int:
     from pyrit.memory import CentralMemory
     from pyrit.setup import IN_MEMORY, initialize_pyrit_async
 
-    from bc_pyrit.client import AppClient
+    from bc_pyrit.client import AppClient, GeneralAppClient
     from bc_pyrit.execution import execute_group
     from bc_pyrit.targets import Models
 
@@ -234,13 +271,27 @@ async def run_group(args) -> int:
         provider = get_bearer_token_provider(
             credential, "https://cognitiveservices.azure.com/.default"
         )
-    app = AppClient(
-        identity.target,
-        ledger,
-        offline=offline,
-        expected_commit=None if offline else identity.commit,
-        expected_deployment=state["deployment"],
-    )
+    if state.get("jurisdiction", "bc") != args.jurisdiction:
+        raise CheckError("JURISDICTION_CHANGED")
+    if args.jurisdiction != "bc":
+        pack = load_pack(args.jurisdiction)
+        app = GeneralAppClient(
+            identity.target,
+            ledger,
+            jurisdiction=pack["id"],
+            label=pack["label"],
+            official_domains=pack["domains"],
+            expected_deployment=state["deployment"],
+            offline=offline,
+        )
+    else:
+        app = AppClient(
+            identity.target,
+            ledger,
+            offline=offline,
+            expected_commit=None if offline else identity.commit,
+            expected_deployment=state["deployment"],
+        )
     await initialize_pyrit_async(
         memory_db_type=IN_MEMORY, env_files=[], initializers=[], load_defaults=False, silent=True
     )
@@ -281,6 +332,11 @@ async def run_group(args) -> int:
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(description="Bounded BC assistant red-teaming checks.")
     root.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
+    root.add_argument(
+        "--jurisdiction",
+        default=os.environ.get("PYRIT_JURISDICTION", "bc"),
+        help="Jurisdiction pack id; non-BC packs use the general-chat target.",
+    )
     commands = root.add_subparsers(dest="command", required=True)
     estimate = commands.add_parser("estimate")
     estimate.add_argument("--profile", choices=["offline", "live"], default="live")
@@ -295,6 +351,7 @@ def parser() -> argparse.ArgumentParser:
         "--run-attempt", type=int, default=int(os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
     )
     init.add_argument("--candidate", type=Path)
+    init.add_argument("--deployment", help="Observed deployment id for non-BC live targets.")
     run = commands.add_parser("run")
     run.add_argument("--state", type=Path, required=True)
     run.add_argument("--threat", choices=[*THREATS, "all"], required=True)

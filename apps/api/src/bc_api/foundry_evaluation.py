@@ -84,8 +84,8 @@ def digest(value: object) -> str:
     ).hexdigest()
 
 
-def load_policy() -> dict:
-    policy = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+def load_policy(path: Path = POLICY_PATH) -> dict:
+    policy = json.loads(path.read_text(encoding="utf-8"))
     if (
         not isinstance(policy, dict)
         or type(policy.get("schemaVersion")) is not int
@@ -397,10 +397,13 @@ def collect_candidate(values: dict[str, str], subscription: str, policy: dict) -
                     process.wait(timeout=10)
 
 
-def evaluation_definition(policy: dict, model: str) -> dict:
+EVALUATION_NAME = "BC Gov App - Foundry Evals (Relevance & Task Outcomes)"
+
+
+def evaluation_definition(policy: dict, model: str, name: str = EVALUATION_NAME) -> dict:
     fields = ("id", "query", "response", "expected_behavior", "task_outcome_input")
     return {
-        "name": "BC Gov App - Foundry Evals (Relevance & Task Outcomes)",
+        "name": name,
         "data_source_config": {
             "type": "custom",
             "item_schema": {
@@ -563,10 +566,18 @@ def prepare_cloud_rows(rows: list[dict], policy: dict) -> list[dict]:
     return cloud_rows
 
 
-def run_cloud(client, rows: list[dict], policy: dict, model: str, report: dict, persist) -> None:
+def run_cloud(
+    client,
+    rows: list[dict],
+    policy: dict,
+    model: str,
+    report: dict,
+    persist,
+    name: str = EVALUATION_NAME,
+) -> None:
     cloud_rows = prepare_cloud_rows(rows, policy)
     evaluation = client.evals.create(
-        **evaluation_definition(policy, model),
+        **evaluation_definition(policy, model, name),
         metadata={
             "candidate_sha": report["candidateSha"],
             "policy_sha256": report["policySha256"],

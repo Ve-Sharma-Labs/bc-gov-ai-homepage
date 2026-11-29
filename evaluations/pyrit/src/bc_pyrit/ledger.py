@@ -37,6 +37,7 @@ class Ledger:
         identity: dict[str, object],
         evaluator_sha256: str | None = None,
         deployment_id: str | None = None,
+        jurisdiction: str = "bc",
     ) -> Ledger:
         limits.require_capacity(dataset.estimate(profile), profile)
         return cls._initialize_state(path, {
@@ -46,6 +47,7 @@ class Ledger:
             "identity": identity,
             "evaluator": evaluator_sha256,
             "deployment": deployment_id,
+            "jurisdiction": jurisdiction,
             "started": time.time(),
             "lastAppAt": 0.0,
             "stop": None,

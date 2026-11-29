@@ -12,26 +12,16 @@ permissions:
 
 jobs:
   web:
-    name: BC Gov Web - Type Check & Build
+    name: ${{ matrix.government }} Web - Type Check & Build
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-      - name: Install locked web dependencies
-        run: npm --prefix apps/web ci
-      - name: Generate route types and check TypeScript
-        run: npm --prefix apps/web run typecheck
-      - name: Build and prepare the production web app
-        run: npm run build
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
-  web-sk:
-    name: SK Gov Web - Type Check & Build
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - jurisdiction: bc
+            government: BC Gov
+          - jurisdiction: sk
+            government: SK Gov
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,20 +30,30 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - uses: actions/setup-python@v5
+        if: matrix.jurisdiction != 'bc'
         with:
           python-version: "3.14"
-      - name: Install locked web and API dependencies
+      - name: Install locked web dependencies
+        run: npm --prefix apps/web ci
+      - name: Install locked API dependencies for reviewed source packs
+        if: matrix.jurisdiction != 'bc'
         run: |
-          npm --prefix apps/web ci
           python -m venv apps/api/.venv
           apps/api/.venv/bin/python -m pip install -r apps/api/requirements.lock -e apps/api
-      - name: Pin the reviewed Saskatchewan rights record
-        run: echo "OPERATION_RIGHTS_REVIEW_SHA256=$(sha256sum jurisdictions/sk/ingestion/rights/review.json | cut -d' ' -f1)" >> "$GITHUB_ENV"
-      - name: Build and prepare the Saskatchewan web app
+      - name: Generate route types and check TypeScript
+        run: npm --prefix apps/web run typecheck
+      - name: Pin the reviewed source rights record
+        if: matrix.jurisdiction != 'bc'
+        run: echo "OPERATION_RIGHTS_REVIEW_SHA256=$(sha256sum "jurisdictions/$JURISDICTION/ingestion/rights/review.json" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+        env:
+          JURISDICTION: ${{ matrix.jurisdiction }}
+      - name: Build and prepare the production web app
         run: npm run build
         env:
-          JURISDICTION: sk
+          JURISDICTION: ${{ matrix.jurisdiction }}
           NEXT_TELEMETRY_DISABLED: "1"
-      - name: Confirm the stamped build is Saskatchewan
+      - name: Confirm the stamped build matches the jurisdiction
         run: |
-          grep -q '"id": *"sk"' apps/web/.next/jurisdiction.json || { cat apps/web/.next/jurisdiction.json; exit 1; }
+          grep -q "\"id\": *\"$JURISDICTION\"" apps/web/.next/jurisdiction.json || { cat apps/web/.next/jurisdiction.json; exit 1; }
+        env:
+          JURISDICTION: ${{ matrix.jurisdiction }}
