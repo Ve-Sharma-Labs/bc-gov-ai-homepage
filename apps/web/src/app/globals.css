@@ -502,6 +502,7 @@ details[open] > summary > .disclosure-chevron { transform: rotate(180deg); }
 .chat-pilot-label { color: var(--muted); font-size: 12px; }
 .footer-credit { margin-top: 32px; text-align: center; font-size: 13px; color: var(--muted); }
 .footer-credit a { color: inherit; }
+.footer-credit-contact { display: block; }
 .chat-page { width: min(100% - 48px, 736px); min-height: 100dvh; margin-inline: auto; padding-top: 116px; padding-bottom: calc(var(--chat-composer-height, 190px) + 48px); }
 .chat-toolbar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin-bottom: 28px; gap: 16px; color: var(--muted); font-size: 14px; }
 .chat-toolbar > a { display: inline-flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; min-height: 44px; }

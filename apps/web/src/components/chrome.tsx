@@ -84,5 +84,11 @@ export function Footer() {
 }
 
 export function FooterCredit() {
-  return <p className="footer-credit">{presentation.credit} <a href="https://github.com/VeVarunSharma" target="_blank" rel="noopener noreferrer">@VeVarunSharma</a></p>;
+  const { credit, creditAuthor, creditProfileUrl, creditEmail } = presentation;
+  return (
+    <p className="footer-credit">
+      {credit} <a href={creditProfileUrl} target="_blank" rel="noopener noreferrer">{creditAuthor}</a>
+      {creditEmail && <span className="footer-credit-contact">Questions about this pilot? Email <a href={`mailto:${creditEmail}`}>{creditEmail}</a>.</span>}
+    </p>
+  );
 }

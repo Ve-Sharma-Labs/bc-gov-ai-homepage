@@ -53,8 +53,10 @@ About remains the accessible place for detailed privacy and technical limits.
 
 The footer provides a large BC closing signature and a clear return-to-task
 action. Every route remains accessible through the same menu at phone, tablet
-and desktop widths. The ordinary and compact chat footers carry
-"Built with love in BC by @VeVarunSharma" with the requested profile link.
+and desktop widths. The BC site and chat footers credit Ve Sharma on LinkedIn
+with "Built with love at Microsoft by Ve Sharma (LinkedIn)" and list a separate
+email link for questions about the pilot. Service BC remains the contact for
+government services. Saskatchewan retains its independent-pilot GitHub credit.
 
 `/chat` is an operate surface: compact header, restrained right-aligned question,
 centered readable answer and bottom-pinned composer. Valid homepage submissions

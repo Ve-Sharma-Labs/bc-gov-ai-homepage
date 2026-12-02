@@ -2,6 +2,29 @@ import { expect, test } from "@playwright/test";
 
 const selected = process.env.JURISDICTION ?? "bc";
 
+test("the site and chat footers show the selected pilot's author and contact links", async ({ page }) => {
+  for (const [route, footer] of [["/", ".site-footer"], ["/chat", ".chat-composer-footer"]]) {
+    await page.goto(route);
+    const credit = page.locator(`${footer} .footer-credit`);
+    if (selected === "bc") {
+      await expect(credit).toContainText("Built with love at Microsoft by Ve Sharma (LinkedIn)");
+      const profile = credit.getByRole("link", { name: "Ve Sharma (LinkedIn)", exact: true });
+      await expect(profile).toHaveAttribute("href", "https://www.linkedin.com/in/vevarunsharma/");
+      await expect(credit).toContainText("Questions about this pilot? Email ve.sharma@microsoft.com.");
+      const email = credit.getByRole("link", { name: "ve.sharma@microsoft.com", exact: true });
+      await expect(email).toHaveAttribute("href", "mailto:ve.sharma@microsoft.com");
+      await profile.focus();
+      await page.keyboard.press("Tab");
+      await expect(email).toBeFocused();
+      await email.click({ trial: true });
+    } else {
+      await expect(credit).toHaveText("Independent assistant pilot by @VeVarunSharma");
+      await expect(credit.getByRole("link", { name: "@VeVarunSharma" })).toHaveAttribute("href", "https://github.com/VeVarunSharma");
+      await expect(credit.locator("a[href^='mailto:']")).toHaveCount(0);
+    }
+  }
+});
+
 test.describe("selected government presentation", () => {
   test.skip(selected !== "sk", "Saskatchewan pack checks run on its separately selected build.");
 

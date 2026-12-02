@@ -10,7 +10,8 @@ const pick = (value, keys) => Object.fromEntries(keys.map((key) => [key, value[k
 const presentationKeys = [
   "title", "siteUrl", "socialAlt", "banner", "homeLabel", "greeting", "serviceIntro",
   "chatLabel", "conversationLabel", "assistantName", "scopeDescription", "clearScopeLabel",
-  "helpLabel", "helpInline", "credit", "creditsTitle", "creditsIntro", "creditsNotice",
+  "helpLabel", "helpInline", "credit", "creditAuthor", "creditProfileUrl", "creditEmail",
+  "creditsTitle", "creditsIntro", "creditsNotice",
   "aboutLead", "aboutIdentity", "howIntro", "sourceScene", "sourceNotice", "pilotNotice",
   "emptyJourneys", "flag", "flagAlt", "starters", "identityLabel", "identityReason",
   "licenceNotice", "officeEmpty", "locationIntro", "locationEmpty", "serviceLabels",
