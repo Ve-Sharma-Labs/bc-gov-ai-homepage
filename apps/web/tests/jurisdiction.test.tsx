@@ -80,7 +80,29 @@ describe("selected jurisdiction presentation", () => {
     expect(output).not.toHaveProperty("researchPolicy");
     expect(output.presentation).not.toHaveProperty("privateReviewRecord");
     expect(output).toMatchObject({ id: "sk", officialDomains: ["saskatchewan.ca", "sgi.sk.ca", "ehealthsask.ca"] });
+    expect(output.presentation).toMatchObject({
+      credit: "Independent assistant pilot by",
+      creditAuthor: "@VeVarunSharma",
+      creditProfileUrl: "https://github.com/VeVarunSharma",
+      creditEmail: "",
+    });
   });
+
+  it("defaults optional footer credit fields for packs that omit them while rendering BC contact details", async () => {
+    await selectPack(sk);
+    const { FooterCredit: SkCredit } = await import("@/components/chrome");
+    const { unmount } = render(<SkCredit />);
+    expect(screen.getByText(/Independent assistant pilot by/u)).toHaveTextContent("Independent assistant pilot by @VeVarunSharma");
+    expect(screen.getByRole("link", { name: "@VeVarunSharma" })).toHaveAttribute("href", "https://github.com/VeVarunSharma");
+    expect(screen.queryByText(/Questions about this pilot/u)).not.toBeInTheDocument();
+    unmount();
+
+    await selectPack(bc);
+    const { FooterCredit: BcCredit } = await import("@/components/chrome");
+    render(<BcCredit />);
+    expect(screen.getByRole("link", { name: "Ve Sharma (LinkedIn)" })).toHaveAttribute("href", "https://www.linkedin.com/in/vevarunsharma/");
+    expect(screen.getByRole("link", { name: "ve.sharma@microsoft.com" })).toHaveAttribute("href", "mailto:ve.sharma@microsoft.com");
+  }, 20000);
 
   it("rejects unknown packs and a production runtime identity change", () => {
     expect(loadPresentation("bc").id).toBe("bc");
