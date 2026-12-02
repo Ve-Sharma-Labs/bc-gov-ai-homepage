@@ -369,9 +369,7 @@ class AppSession:
                     if response.status_code != 200:
                         failure = True
                 if self.client.cookies:
-                    response = await self.client.delete(
-                        "/api/conversation", headers=self.headers
-                    )
+                    response = await self.client.delete("/api/conversation", headers=self.headers)
                     if response.status_code != 204:
                         failure = True
         except httpx.HTTPError, TimeoutError, CheckError:
@@ -439,27 +437,29 @@ class GeneralAppClient(AppClient):
             for domain in official_domains
         ):
             raise CheckError("OFFICIAL_DOMAINS_REQUIRED")
-        if not offline and re.fullmatch(
-            r"[a-z0-9][a-z0-9-]{0,63}", expected_deployment or ""
-        ) is None:
+        if (
+            not offline
+            and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", expected_deployment or "") is None
+        ):
             raise CheckError("DEPLOYMENT_ID_REQUIRED")
         if not label.strip() or len(label) > 60:
             raise CheckError("JURISDICTION_LABEL_REQUIRED")
-        self.origin = exact_origin(origin, local=offline)
-        self.ledger = ledger
-        self.offline = offline
-        self.transport = transport
-        self.auth = None
-        self.interval = (0 if offline else 8) if interval is None else interval
-        if self.interval < 0 or (not offline and self.interval < 8):
-            raise CheckError("INVALID_REQUEST_INTERVAL")
-        self.submissions = 0
-        self._admission_lock = asyncio.Lock()
+        interval = (0 if offline else 8) if interval is None else interval
+        # The base client requires a commit for live targets; this client pins deployment instead.
+        super().__init__(
+            origin,
+            ledger,
+            offline=offline,
+            transport=transport,
+            interval=interval,
+            expected_commit=None if offline else "0" * 40,
+            expected_deployment=expected_deployment,
+            auth=None,
+        )
         self.jurisdiction = jurisdiction
         self.service_label = label
         self.official_domains = tuple(official_domains)
         self.expected_commit = None
-        self.expected_deployment = expected_deployment
 
     def verify_release(self, response: httpx.Response) -> None:
         if (

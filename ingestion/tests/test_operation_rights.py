@@ -784,7 +784,6 @@ class OperationRightsTests(unittest.TestCase):
 
         common = ["--jurisdiction", "zz", "--url", "zz-public-corpus=" + url,
                   "--output", str(self.output), "--index-name", "zz-synthetic-public"]
-        rights = ["--rights-review", str(self.path), "--rights-sha256", provider.expected_sha256]
         state_path = self.output / "programme" / "manifest.json"
 
         def cli(command, extra=()):
