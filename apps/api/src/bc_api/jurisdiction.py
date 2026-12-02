@@ -182,7 +182,9 @@ class JurisdictionPack:
                 failure = exc
             else:
                 return
-        raise failure
+        if failure is not None:
+            raise failure
+        raise ValueError("Source authorization failed without a captured validation error.")
 
     def path(self, key: str) -> Path:
         path = content_path(self.manifest["content"][key], self.root)

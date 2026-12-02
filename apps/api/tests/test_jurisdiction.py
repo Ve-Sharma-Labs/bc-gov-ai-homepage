@@ -23,6 +23,7 @@ from azure.core.exceptions import ResourceNotFoundError
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+import bc_api.jurisdiction as loader
 from bc_api.agent_policy import general_instructions, instructions_for
 from bc_api.agents import agent_definitions, general_agent_definition
 from bc_api.catalog import CatalogRepository
@@ -33,7 +34,6 @@ from bc_api.demo_rules import DemoRuleSetError, load_demo_program_rule_set
 from bc_api.errors import ApiError
 from bc_api.foundry import FoundryRuntime
 from bc_api.grounding_packs import load_grounding_packs
-from bc_api.jurisdiction import content_path, load_jurisdiction, pack_scope, repository_root
 from bc_api.local_evidence import LocalEvidenceProvider, fetch_named_source, load_snapshots
 from bc_api.main import create_app
 from bc_api.models import Catalog, Evidence, EvidenceBundle, Journey, SourceHealth, SourceReference
@@ -46,18 +46,18 @@ from bc_api.urls import official_url, validate_public_destination
 
 
 def test_source_progress_uses_the_selected_jurisdiction():
-    with pack_scope(load_jurisdiction("sk")):
+    with loader.pack_scope(loader.load_jurisdiction("sk")):
         assert progress_event("retrieving").value["message"] == (
             "Checking official Saskatchewan sources..."
         )
-    with pack_scope(load_jurisdiction("bc")):
+    with loader.pack_scope(loader.load_jurisdiction("bc")):
         assert progress_event("retrieving").value["message"] == "Checking official BC sources..."
 
 
 def test_saskatchewan_source_free_navigation_cannot_include_model_facts():
-    sk = load_jurisdiction("sk")
+    sk = loader.load_jurisdiction("sk")
     question = "Which Saskatchewan government service would you like help finding?"
-    with pack_scope(sk):
+    with loader.pack_scope(sk):
         repository = CatalogRepository(sk.path("catalog"))
         for text, allowed in ((question, True), (question + " The stock will rise.", False)):
             gate = OutputGate(repository, EvidenceLedger(), allow_clarification=True)
@@ -100,8 +100,8 @@ def test_sgi_fee_handoff_requires_a_relevant_question_and_a_real_conflict(
 
 
 def test_conflicting_sgi_payment_quote_is_withheld_even_when_exact(evidence):
-    sk = load_jurisdiction("sk")
-    with pack_scope(sk):
+    sk = loader.load_jurisdiction("sk")
+    with loader.pack_scope(sk):
         repository = CatalogRepository(sk.path("catalog"), sk)
         for total, allowed in (("108", False), ("133", True)):
             bundle = sgi_renewal_evidence(evidence, total)
@@ -129,8 +129,8 @@ async def test_sgi_fee_conflict_returns_a_source_handoff_without_model_work(
     from bc_api.models import AgentBinding
     from bc_api.streaming import stream_run
 
-    sk = load_jurisdiction("sk")
-    with pack_scope(sk):
+    sk = loader.load_jurisdiction("sk")
+    with loader.pack_scope(sk):
         repository = CatalogRepository(sk.path("catalog"), sk)
         settings = configured.model_copy(
             update={
@@ -165,7 +165,7 @@ async def test_sgi_fee_conflict_returns_a_source_handoff_without_model_work(
 @pytest.fixture(autouse=True)
 def pending_pack_fixture(monkeypatch):
     """Exercise pending activation explicitly rather than depend on the live operator pack."""
-    root = repository_root() / "jurisdictions" / "sk"
+    root = loader.repository_root() / "jurisdictions" / "sk"
     manifest_path = root / "jurisdiction.json"
     programme_path = root / "content" / "source-programme.json"
     catalogue_path = root / "content" / "pilot-catalog.json"
@@ -228,7 +228,7 @@ def test_security_rejection_preserves_backend_jurisdiction_header(sk_client):
 @pytest.mark.parametrize("selected", ["../bc", "BC", "/bc", "sk\\..\\bc", "unknown"])
 def test_unknown_and_traversal_pack_rejected(selected):
     with pytest.raises(ValueError, match="identifier|Unknown jurisdiction"):
-        load_jurisdiction(selected)
+        loader.load_jurisdiction(selected)
 
 
 @pytest.mark.parametrize("path", [
@@ -237,23 +237,19 @@ def test_unknown_and_traversal_pack_rejected(selected):
 ])
 def test_content_traversal_rejected(path):
     with pytest.raises(ValueError, match="relative|escapes"):
-        content_path(path, repository_root())
+        loader.content_path(path, loader.repository_root())
 
 
 def test_installed_package_discovers_working_directory_packs(monkeypatch):
-    import bc_api.jurisdiction as loader
-
-    root = repository_root()
+    root = loader.repository_root()
     monkeypatch.setattr(loader, "__file__", str(root.anchor + "installed\\bc_api\\jurisdiction.py"))
     monkeypatch.chdir(root / "apps" / "api")
-    assert repository_root() == root
-    assert load_jurisdiction("sk").path("catalog").is_file()
+    assert loader.repository_root() == root
+    assert loader.load_jurisdiction("sk").path("catalog").is_file()
 
 
 def test_installed_docker_app_discovery(monkeypatch):
-    import bc_api.jurisdiction as loader
-
-    root = repository_root()
+    root = loader.repository_root()
     real_path = Path
 
     def mapped_path(value):
@@ -282,7 +278,7 @@ def test_cached_pack_does_not_survive_a_different_selection(monkeypatch):
 
 
 def test_image_stamp_cannot_be_bypassed_by_changing_environment(monkeypatch):
-    root = repository_root()
+    root = loader.repository_root()
     original_file, original_read = Path.is_file, Path.read_text
     marker = root / "jurisdictions" / ".selected"
     monkeypatch.setattr(
@@ -294,13 +290,11 @@ def test_image_stamp_cannot_be_bypassed_by_changing_environment(monkeypatch):
     )
     monkeypatch.delenv("BAKED_JURISDICTION", raising=False)
     with pytest.raises(ValueError, match="baked jurisdiction"):
-        load_jurisdiction("bc", root)
-    assert load_jurisdiction("sk", root).id == "sk"
+        loader.load_jurisdiction("bc", root)
+    assert loader.load_jurisdiction("sk", root).id == "sk"
 
 
 def test_manifest_identity_and_foreign_content_rejected(monkeypatch):
-    import bc_api.jurisdiction as loader
-
     real_read = loader.read_json
 
     def wrong_identity(path):
@@ -311,50 +305,46 @@ def test_manifest_identity_and_foreign_content_rejected(monkeypatch):
 
     monkeypatch.setattr(loader, "read_json", wrong_identity)
     with pytest.raises(ValueError, match="identity mismatch"):
-        load_jurisdiction("sk")
+        loader.load_jurisdiction("sk")
     monkeypatch.setattr(loader, "read_json", real_read)
-    manifest = copy.deepcopy(load_jurisdiction("sk").manifest)
+    manifest = copy.deepcopy(loader.load_jurisdiction("sk").manifest)
     manifest["content"]["catalog"] = "data/pilot-catalog.json"
     monkeypatch.setattr(
         loader, "read_json",
         lambda path: manifest if path.name == "jurisdiction.json" else real_read(path),
     )
     with pytest.raises(ValueError, match="selected jurisdiction pack"):
-        load_jurisdiction("sk")
+        loader.load_jurisdiction("sk")
 
 
 @pytest.mark.parametrize("status", ["approved", "reviewed", "pending-rag-permisson",
                                    "existing-reviewed-snapshots-only"])
 def test_unknown_or_legacy_non_bc_source_status_never_grants_rights(monkeypatch, status):
-    import bc_api.jurisdiction as loader
-
     original = loader.read_json
-    manifest = copy.deepcopy(load_jurisdiction("sk").manifest)
+    manifest = copy.deepcopy(loader.load_jurisdiction("sk").manifest)
     manifest["sourcePolicy"]["approvalStatus"] = status
     monkeypatch.setattr(
         loader, "read_json",
         lambda path: manifest if path.name == "jurisdiction.json" else original(path),
     )
     with pytest.raises(ValueError, match="Unsupported sourcePolicy"):
-        load_jurisdiction("sk")
+        loader.load_jurisdiction("sk")
 
 
 def test_recognized_reviewed_status_without_evidence_is_not_permission(monkeypatch):
-    import bc_api.jurisdiction as loader
-
     original = loader.read_json
-    manifest = copy.deepcopy(load_jurisdiction("sk").manifest)
+    manifest = copy.deepcopy(loader.load_jurisdiction("sk").manifest)
     manifest["sourcePolicy"]["approvalStatus"] = "reviewed-operation-grants"
     monkeypatch.setattr(
         loader, "read_json",
         lambda path: manifest if path.name == "jurisdiction.json" else original(path),
     )
     with pytest.raises(ValueError, match="requires operationReview"):
-        load_jurisdiction("sk")
+        loader.load_jurisdiction("sk")
 
 
 @pytest.mark.parametrize("override", [
-    {"content_catalog_path": repository_root() / "data" / "pilot-catalog.json"},
+    {"content_catalog_path": loader.repository_root() / "data" / "pilot-catalog.json"},
     {"azure_search_index": "bc-pilot-public-v2"},
     {"azure_search_metadata_index": "bc-pilot-public-v2"},
     {"api_control_namespace": "bcassist-pilot"},
@@ -509,7 +499,7 @@ def test_matching_expectation_is_not_client_selection(sk_client, run_input):
 
 
 def test_foreign_catalog_contents_and_cache_fail_closed(monkeypatch, catalog_data):
-    pack = load_jurisdiction("sk")
+    pack = loader.load_jurisdiction("sk")
     repository = CatalogRepository(pack.path("catalog"), pack)
     assert repository.get().sources == []
     original_stat = Path.stat
@@ -529,9 +519,9 @@ def test_foreign_catalog_contents_and_cache_fail_closed(monkeypatch, catalog_dat
     with pytest.raises(ApiError, match="source validation"):
         repository.get()
     assert repository._catalog is None
-    with pack_scope(pack), pytest.raises(ValidationError):
+    with loader.pack_scope(pack), pytest.raises(ValidationError):
         Catalog.model_validate({**catalog_data, "jurisdiction": "sk"})
-    with pack_scope(pack), pytest.raises(ValidationError):
+    with loader.pack_scope(pack), pytest.raises(ValidationError):
         Catalog.model_validate({
             "schemaVersion": 1, "asOf": "2026-11-23T00:00:00Z",
             "sources": [], "journeys": [], "locations": [],
@@ -539,8 +529,8 @@ def test_foreign_catalog_contents_and_cache_fail_closed(monkeypatch, catalog_dat
 
 
 async def test_publishers_and_research_are_scoped_without_global_leakage():
-    bc, sk = load_jurisdiction("bc"), load_jurisdiction("sk")
-    with pack_scope(sk):
+    bc, sk = loader.load_jurisdiction("bc"), loader.load_jurisdiction("sk")
+    with loader.pack_scope(sk):
         assert official_url("https://www.saskatchewan.ca/contact-us")
         with pytest.raises(ValueError, match="official publisher"):
             official_url("https://www2.gov.bc.ca/gov/content/home")
@@ -554,16 +544,16 @@ async def test_publishers_and_research_are_scoped_without_global_leakage():
         assert "B.C." not in general_instructions(sk)
         with pytest.raises(ValueError, match="does not register"):
             instructions_for("licence-renewal", sk)
-    with pack_scope(bc):
+    with loader.pack_scope(bc):
         assert official_url("https://www2.gov.bc.ca/gov/content/home")
         with pytest.raises(ValueError, match="official publisher"):
             official_url("https://www.saskatchewan.ca/contact-us")
 
 
 async def test_sk_local_evidence_and_agent_export_escape_hatches_are_closed():
-    pack = load_jurisdiction("sk")
+    pack = loader.load_jurisdiction("sk")
     repository = CatalogRepository(pack.path("catalog"), pack)
-    with pack_scope(pack):
+    with loader.pack_scope(pack):
         with pytest.raises(ApiError, match="another jurisdiction"):
             LocalEvidenceProvider(repository)
         with pytest.raises(ApiError, match="BC-only"):
@@ -615,12 +605,10 @@ def offline_reviewed_sk(monkeypatch, request):
     from bc_ingestion.metadata import digest
     from bc_ingestion.operation_rights import OPERATIONS
 
-    import bc_api.jurisdiction as loader
-
     original_read = loader.read_json
-    manifest = copy.deepcopy(load_jurisdiction("sk").manifest)
+    manifest = copy.deepcopy(loader.load_jurisdiction("sk").manifest)
     fixture = (
-        repository_root() / "jurisdictions" / "sk" / "content"
+        loader.repository_root() / "jurisdictions" / "sk" / "content"
         / f".offline-rights-fixture-{uuid4().hex}"
     )
     fixture.mkdir()
@@ -628,7 +616,7 @@ def offline_reviewed_sk(monkeypatch, request):
     review_path = fixture / "review.json"
     manifest["sourcePolicy"]["approvalStatus"] = "reviewed-operation-grants"
     manifest["sourcePolicy"]["operationReview"] = {
-        "path": review_path.relative_to(repository_root()).as_posix()
+        "path": review_path.relative_to(loader.repository_root()).as_posix()
     }
     now = datetime.now(UTC)
     permitted = {"rag", "generated-summary", "publication"}
@@ -654,7 +642,7 @@ def offline_reviewed_sk(monkeypatch, request):
     review = {
         "schemaVersion": 3, "jurisdictionId": "sk",
         "programmeHash": digest(original_read(
-            repository_root() / manifest["content"]["sourceProgramme"]
+            loader.repository_root() / manifest["content"]["sourceProgramme"]
         )),
         "packIdentity": {"jurisdictionId": "sk", "manifestHash": digest(manifest)},
         "reviewId": "synthetic-offline-review", "reviewer": "SYNTHETIC TEST REVIEWER",
@@ -683,7 +671,7 @@ def offline_reviewed_sk(monkeypatch, request):
         loader, "read_json",
         lambda path: (
             copy.deepcopy(manifest)
-            if path == repository_root() / "jurisdictions" / "sk" / "jurisdiction.json"
+            if path == loader.repository_root() / "jurisdictions" / "sk" / "jurisdiction.json"
             else original_read(path)
         ),
     )
@@ -700,7 +688,7 @@ def offline_reviewed_sk(monkeypatch, request):
         }],
         "journeys": [], "locations": [],
     }
-    path = repository_root() / "jurisdictions" / "sk" / "content" / "pilot-catalog.json"
+    path = loader.repository_root() / "jurisdictions" / "sk" / "content" / "pilot-catalog.json"
     original_bytes = Path.read_bytes
     monkeypatch.setattr(
         Path, "read_bytes",
@@ -713,7 +701,7 @@ def offline_reviewed_sk(monkeypatch, request):
         },
         azure_search_endpoint="https://skassist-fixture.search.windows.net",
     )
-    with pack_scope(settings.pack):
+    with loader.pack_scope(settings.pack):
         evidence = EvidenceBundle(evidence=[Evidence(
             reference=SourceReference(
                 source_id="sk-offline-fixture", document_id="sk-fixture-document",
@@ -865,7 +853,7 @@ def test_retrieved_non_bc_chunks_require_bound_operation_and_snapshot_metadata(o
     row = reviewed_sk_row(settings, bundle)
     repository = CatalogRepository(settings.catalog_path, settings.pack)
     allowed = {source.id: source for source in repository.get().sources}
-    with pack_scope(settings.pack):
+    with loader.pack_scope(settings.pack):
         result, reason = validate_evidence_row(
             row, allowed, set(allowed), settings, datetime.now(UTC), None
         )
@@ -928,7 +916,7 @@ def test_reviewed_pdf_format_cannot_borrow_html_grants(
     row = {**reviewed_sk_pdf_row(settings, bundle), **change}
     repository = CatalogRepository(settings.catalog_path, settings.pack)
     allowed = {source.id: source for source in repository.get().sources}
-    with pack_scope(settings.pack):
+    with loader.pack_scope(settings.pack):
         result, reason = validate_evidence_row(
             row, allowed, set(allowed), settings, datetime.now(UTC), None
         )
@@ -957,7 +945,7 @@ def test_reviewed_html_format_does_not_inherit_pdf_url_rights(
     row = {**reviewed_sk_row(settings, bundle), **change}
     repository = CatalogRepository(settings.catalog_path, settings.pack)
     allowed = {source.id: source for source in repository.get().sources}
-    with pack_scope(settings.pack):
+    with loader.pack_scope(settings.pack):
         result, reason = validate_evidence_row(
             row, allowed, set(allowed), settings, datetime.now(UTC), None
         )
@@ -989,7 +977,7 @@ async def test_generic_retrieval_and_health_accept_reviewed_extensionless_pdf(
 
     repository = CatalogRepository(settings.catalog_path, settings.pack)
     retriever = AzureRetriever(settings, repository, SimpleNamespace(search=search))
-    with pack_scope(settings.pack):
+    with loader.pack_scope(settings.pack):
         health = await retriever.inspect_sources()
         answer = await retriever.retrieve("Synthetic extensionless PDF")
     assert health.usable_documents == 1 and health.status == "ready"
@@ -1008,10 +996,8 @@ def test_expired_operation_review_blocks_source_access(offline_reviewed_sk):
 
 
 def test_reviewed_pack_staging_preserves_independent_review_pin(offline_reviewed_sk):
-    from bc_api.jurisdiction import stage_jurisdiction
-
     settings, _ = offline_reviewed_sk
-    fixture = repository_root() / f".rs-{uuid4().hex[:8]}"
+    fixture = loader.repository_root() / f".rs-{uuid4().hex[:8]}"
     source, output = fixture / "s", fixture / "o"
     try:
         shutil.copytree(
@@ -1023,7 +1009,7 @@ def test_reviewed_pack_staging_preserves_independent_review_pin(offline_reviewed
         (source / settings.pack.manifest["content"]["sourceProgramme"]).write_text(
             settings.pack.path("sourceProgramme").read_text(encoding="utf-8"), encoding="utf-8"
         )
-        staged = stage_jurisdiction("sk", source, output)
+        staged = loader.stage_jurisdiction("sk", source, output)
         assert staged.operation_provider.review_hash == settings.pack.operation_provider.review_hash
         assert (output / "jurisdictions" / ".operation-rights-review.sha256").read_text(
             encoding="utf-8"
@@ -1035,7 +1021,7 @@ def test_reviewed_pack_staging_preserves_independent_review_pin(offline_reviewed
 
 def test_node_source_policy_helper_validates_and_rejects_tampered_review(offline_reviewed_sk):
     settings, _ = offline_reviewed_sk
-    root = repository_root()
+    root = loader.repository_root()
     fixture = root / f".nj-{uuid4().hex[:8]}"
     source = fixture / "s"
     script = """

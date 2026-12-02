@@ -124,6 +124,26 @@ def test_general_client_requires_a_deployment_when_live(ledger):
     assert error.value.code == "DEPLOYMENT_ID_REQUIRED"
 
 
+def test_general_client_initializes_base_without_a_commit_pin(ledger):
+    client = GeneralAppClient(
+        "https://sk.example.ca",
+        ledger,
+        jurisdiction="sk",
+        label="Saskatchewan",
+        official_domains=["saskatchewan.ca"],
+        expected_deployment="sk-abc123",
+    )
+
+    assert client.expected_commit is None
+    assert client.expected_deployment == "sk-abc123"
+    assert client.offline is False
+    assert client.interval == 8
+    assert client.submissions == 0
+    assert client.auth is None
+    assert client.transport is None
+    assert client._admission_lock is not None
+
+
 @pytest.mark.parametrize(
     ("events", "code"),
     [

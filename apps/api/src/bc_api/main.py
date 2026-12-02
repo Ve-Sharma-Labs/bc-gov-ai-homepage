@@ -726,12 +726,6 @@ def _create_app(
             response.headers["X-BC-API-Deployment"] = settings.release_id
         return response
 
-        if settings.release_commit:
-            response.headers["X-BC-API-Release"] = settings.release_commit
-        if settings.release_id:
-            response.headers["X-BC-API-Deployment"] = settings.release_id
-        return response
-
     @app.post("/api/runs/{run_id}/cancel")
     async def cancel_run(run_id: str, request: Request):
         if not RUN_ID.fullmatch(run_id):
