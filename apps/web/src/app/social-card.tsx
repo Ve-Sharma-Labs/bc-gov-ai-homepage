@@ -34,7 +34,7 @@ export function SocialCard({ logo }: { logo?: string }) {
         <img alt={jurisdiction.name} src={logo} style={{ width: 373, height: 79 }} />
       </div>}
       <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-        <div style={{ display: "flex", fontSize: jurisdiction.id === "bc" ? 88 : 64, fontWeight: 700, letterSpacing: "-3px" }}>{socialTitle}</div>
+        <div style={{ display: "flex", fontSize: jurisdiction.id === "bc" ? 48 : 64, fontWeight: 700, lineHeight: 1.15, letterSpacing: jurisdiction.id === "bc" ? "-1.5px" : "-3px" }}>{socialTitle}</div>
         <div style={{ display: "flex", width: 180, height: 10, background: presentation.socialAccent }} />
         <div style={{ display: "flex", fontSize: 34 }}>{presentation.pilotNotice || (jurisdiction.id === "sk" ? presentation.aboutLead : "Government services, made easier to navigate.")}</div>
       </div>

@@ -23,10 +23,13 @@ afterEach(() => {
   vi.doUnmock("node:fs/promises");
 });
 
+const expectedSiteTitle = "Government of British Columbia — Digital Front Door (Prototype)";
+
 describe("site link metadata", () => {
-  it("brands the canonical site as BC.Gov", () => {
+  it("brands the canonical site as the Government of British Columbia Digital Front Door prototype", () => {
+    expect(siteTitle).toBe(expectedSiteTitle);
     expect(siteMetadata.metadataBase).toEqual(siteUrl);
-    expect(siteMetadata.title).toEqual({ default: siteTitle, template: "%s · BC.Gov" });
+    expect(siteMetadata.title).toEqual({ default: siteTitle, template: `%s · ${expectedSiteTitle}` });
     expect(siteMetadata.description).toBe(siteDescription);
     expect(siteMetadata.alternates).toEqual({ canonical: "/" });
     expect(siteMetadata.robots).toEqual({ index: false, follow: false });
@@ -37,15 +40,15 @@ describe("site link metadata", () => {
     expect(siteMetadata.openGraph).toMatchObject({
       type: "website",
       url: "/",
-      title: "BC.Gov",
+      title: expectedSiteTitle,
       description: siteDescription,
-      siteName: "BC.Gov",
+      siteName: expectedSiteTitle,
       locale: "en_CA",
       images: [{ url: "/opengraph-image", width: 1200, height: 630, alt: socialImageAlt }],
     });
     expect(siteMetadata.twitter).toMatchObject({
       card: "summary_large_image",
-      title: "BC.Gov",
+      title: expectedSiteTitle,
       description: siteDescription,
       images: [{ url: "/twitter-image", width: 1200, height: 630, alt: socialImageAlt }],
     });

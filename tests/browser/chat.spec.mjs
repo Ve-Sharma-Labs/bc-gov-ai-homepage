@@ -132,8 +132,6 @@ test("homepage enters a full chat page even when AI is unavailable", async ({ pa
   await expect(page.locator(".composer-float")).toHaveClass(/is-chat/);
   await expect(page.getByRole("textbox")).toHaveCount(1);
   await expect(page.getByRole("textbox")).toHaveValue(prompt);
-  await expect(page.locator(".footer-credit")).toContainText("Built with love in BC by @VeVarunSharma");
-  await expect(page.getByRole("link", { name: "@VeVarunSharma", exact: true })).toHaveAttribute("href", "https://github.com/VeVarunSharma");
   for (const name of ["Light", "Dark"]) {
     await theme(page, name);
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();

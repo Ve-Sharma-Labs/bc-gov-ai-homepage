@@ -10,7 +10,8 @@ const pick = (value, keys) => Object.fromEntries(keys.map((key) => [key, value[k
 const presentationKeys = [
   "title", "siteUrl", "socialAlt", "banner", "homeLabel", "greeting", "serviceIntro",
   "chatLabel", "conversationLabel", "assistantName", "scopeDescription", "clearScopeLabel",
-  "helpLabel", "helpInline", "credit", "creditsTitle", "creditsIntro", "creditsNotice",
+  "helpLabel", "helpInline", "credit",
+  "creditsTitle", "creditsIntro", "creditsNotice",
   "aboutLead", "aboutIdentity", "howIntro", "sourceScene", "sourceNotice", "pilotNotice",
   "emptyJourneys", "flag", "flagAlt", "starters", "identityLabel", "identityReason",
   "licenceNotice", "officeEmpty", "locationIntro", "locationEmpty", "serviceLabels",
@@ -26,6 +27,9 @@ export function publicProjection(pack) {
     features: pick(pack.features, ["guidedJourneys", "syntheticContext"]),
     presentation: {
       ...pick(pack.presentation, presentationKeys),
+      creditAuthor: pack.presentation.creditAuthor ?? "@VeVarunSharma",
+      creditProfileUrl: pack.presentation.creditProfileUrl ?? "https://github.com/VeVarunSharma",
+      creditEmail: pack.presentation.creditEmail ?? "",
       stream: pick(pack.presentation.stream, ["hello", "clarify", "checking", "searching", "unavailable"]),
       services: pack.presentation.services.map((service) => pick(service, ["name", "publisher", "description", "url"])),
     },

@@ -120,6 +120,7 @@ svg { flex-shrink: 0; vertical-align: middle; }
 .example-action { display: inline-flex; align-items: center; gap: 12px; border-bottom: 1px solid #ffffff80; margin-top: 20px; padding-bottom: 5px; font-size: 15px; }
 .photo-fallback { padding: 180px 40px 0; color: #fff; }
 .example-controls { max-width: 880px; margin: 20px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 15px; font-size: 14px; color: var(--muted); }
+.example-controls-centered { justify-content: center; }
 .example-controls > div { display: flex; align-items: center; gap: 4px; }
 .example-controls [data-slot="button"] { width: 44px; height: 44px; border-radius: 50%; }
 .example-count { font-variant-numeric: tabular-nums; color: var(--text); }
@@ -240,13 +241,10 @@ svg { flex-shrink: 0; vertical-align: middle; }
 .notice-actions a, .notice-actions button { display: inline-flex; align-items: center; min-height: 36px; color: var(--link); background: transparent; border: 0; padding: 0; }
 .notice-actions button:last-child { min-width: 36px; justify-content: center; }
 
-.editorial-invitation { text-align: center; padding-top: 174px; }
-.editorial-invitation > h2, .how-features > h2, .privacy-editorial > h2 { font-size: clamp(42px,5vw,72px); line-height: 1.04; }
-.editorial-invitation > p { margin: 24px auto; font-size: 20px; color: var(--muted); max-width: 45ch; }
+.how-features > h2, .privacy-editorial > h2 { font-size: clamp(42px,5vw,72px); line-height: 1.04; }
 .pill-link { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 48px; padding: 11px 23px; border-radius: 9999px; color: var(--action-text); background: var(--action); font-size: 16px; text-decoration: none; }
 .pill-link:hover { text-decoration: none; background: var(--action-hover); }
 .feature-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 80px 16px; text-align: left; }
-.editorial-invitation .feature-grid { margin-top: 88px; }
 .feature-scene { margin: 0; min-width: 0; }
 .scene-frame { position: relative; container-type: inline-size; aspect-ratio: 688/453; border-radius: 48px; overflow: hidden; isolation: isolate; }
 .scene-art { position: absolute; inset: 0; }
@@ -303,7 +301,7 @@ svg { flex-shrink: 0; vertical-align: middle; }
 .illustrated-action { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-radius: 9999px; padding: 10px 15px; background: #123969; color: #fff; font-size: clamp(11px,2.1cqw,14px); margin-top: 18px; }
 .browser-content .illustration-disclaimer { font-size: clamp(8px,1.5cqw,10px); }
 
-.journeys-section { padding-block: 150px 100px; }
+.journeys-section { padding-block: 100px 80px; }
 .section-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; margin-bottom: 42px; }
 .section-heading h2 { font-size: clamp(36px,4vw,58px); max-width: 700px; }
 .section-heading p { margin-top: 18px; color: var(--muted); font-size: 18px; }
@@ -327,6 +325,7 @@ svg { flex-shrink: 0; vertical-align: middle; }
 .footer-intro { width: min(100%,1240px); margin: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
 .footer-intro > p { font-family: var(--font-editorial),Georgia,serif; font-size: clamp(40px,4.5vw,64px); letter-spacing: -.045em; line-height: 1.05; }
 .footer-signature { text-align: center; white-space: nowrap; font-family: var(--font-editorial),Georgia,serif; font-size: clamp(55px,13.1vw,210px); letter-spacing: -.068em; line-height: 1.1; padding-block: 76px 45px; }
+.site-footer > .footer-signature:first-child { padding-top: 12px; }
 .footer-lower { width: min(100%,1296px); margin: auto; display: flex; justify-content: space-between; align-items: flex-start; gap: 32px; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 28px; }
 .footer-lower > p { min-width: 210px; color: var(--text); }
 .footer-lower > p > span { color: var(--muted); }
@@ -503,6 +502,7 @@ details[open] > summary > .disclosure-chevron { transform: rotate(180deg); }
 .chat-pilot-label { color: var(--muted); font-size: 12px; }
 .footer-credit { margin-top: 32px; text-align: center; font-size: 13px; color: var(--muted); }
 .footer-credit a { color: inherit; }
+.footer-credit-contact { display: block; }
 .chat-page { width: min(100% - 48px, 736px); min-height: 100dvh; margin-inline: auto; padding-top: 116px; padding-bottom: calc(var(--chat-composer-height, 190px) + 48px); }
 .chat-toolbar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin-bottom: 28px; gap: 16px; color: var(--muted); font-size: 14px; }
 .chat-toolbar > a { display: inline-flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; min-height: 44px; }
@@ -734,10 +734,7 @@ details[open] > summary > .disclosure-chevron { transform: rotate(180deg); }
   .example-controls > span { display: none; }
   .hero-trust { font-size: 23px; margin-top: 76px; padding-inline: 28px; }
   .connection-status { font-size: 13px; gap: 8px; text-align: center; }
-  .editorial-invitation { padding-top: 120px; }
-  .editorial-invitation > h2, .how-features > h2, .privacy-editorial > h2 { font-size: clamp(40px,11vw,60px); }
-  .editorial-invitation > p { font-size: 18px; max-width: 30ch; margin: 22px auto; }
-  .editorial-invitation .feature-grid { margin-top: 54px; }
+  .how-features > h2, .privacy-editorial > h2 { font-size: clamp(40px,11vw,60px); }
   .feature-grid { grid-template-columns: 1fr; gap: 52px; }
   .scene-frame { border-radius: 32px; }
   .feature-scene figcaption { padding: 20px 12px 0; font-size: 17px; line-height: 1.55; }
@@ -762,7 +759,7 @@ details[open] > summary > .disclosure-chevron { transform: rotate(180deg); }
   .browser-address { padding: 8px 10px; }
   .browser-content h4 { margin-block: 5px; }
   .illustrated-action { padding: 6px 10px; margin-top: 10px; }
-  .journeys-section { padding-block: 100px 50px; }
+  .journeys-section { padding-block: 64px 50px; }
   .section-heading { display: block; margin-bottom: 30px; }
   .section-heading h2 { font-size: 42px; }
   .section-heading p { font-size: 17px; margin-top: 20px; }
@@ -777,6 +774,7 @@ details[open] > summary > .disclosure-chevron { transform: rotate(180deg); }
   .footer-intro { display: block; }
   .footer-intro .pill-link { margin-top: 28px; }
   .footer-signature { font-size: 13.6vw; padding-block: 52px 32px; }
+  .site-footer > .footer-signature:first-child { padding-top: 8px; }
   .footer-lower { display: flex; flex-direction: column; gap: 22px; font-size: 13px; }
   .footer-lower nav { gap: 8px 20px; }
   .editorial-opening { padding-top: 146px; }
