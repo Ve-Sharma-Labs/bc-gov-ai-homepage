@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AssistantApp } from "@/components/assistant-app";
 import { AssistantProvider } from "@/components/assistant-provider";
+import { Footer, Header } from "@/components/chrome";
 import { ComposerDock } from "@/components/composer-dock";
 import { filterLocations, LocationFinder } from "@/components/locations";
 import { catalogSchema, type Capabilities } from "@/lib/contract";
@@ -111,6 +112,25 @@ describe("guided journeys", () => {
     expect(screen.getByRole("textbox")).toHaveValue("");
     await user.click(screen.getByRole("button", { name: /Prepare a licence renewal/u }));
     expect(screen.getByText("0 of 2 steps reviewed")).toBeVisible();
+  });
+
+  it("uses Digital Front Door homepage copy, Quick Links, and removes deprecated editorial blocks", async () => {
+    render(<AssistantProvider><Header /><AssistantApp /><Footer /><ComposerDock /></AssistantProvider>);
+    await screen.findByRole("button", { name: /Prepare a licence renewal/u });
+    expect(screen.getByText(/British Columbia Digital Front Door/u)).toBeVisible();
+    expect(screen.getByText("Your Digital Front Door to B.C. government services.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Ask the Digital Front Door" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Quick Links" })).toBeVisible();
+    expect(screen.getByText(/B\.C\. Digital Front Door pilot\./u)).toBeVisible();
+    for (const removed of [
+      /Everyday questions\. A clearer way forward\./u,
+      /Government information\./u,
+      /Real information\. Practical plans\./u,
+      /A few good places to start\./u,
+      /Less searching\./u,
+    ]) {
+      expect(screen.queryByText(removed)).not.toBeInTheDocument();
+    }
   });
 
   it("keeps the offline shell useful and does not fabricate catalogue steps", async () => {

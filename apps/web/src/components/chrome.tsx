@@ -69,12 +69,12 @@ export function Footer() {
   if (pathname === "/chat") return null;
   return (
     <footer className="site-footer">
-      <div className="footer-intro"><p>{jurisdiction.id === "sk" ? <>Saskatchewan services.<br />A place to start.</> : <>Less searching.<br />More living.</>}</p><Link href={jurisdiction.features.guidedJourneys ? "/#journeys" : "/services"} className="pill-link">{jurisdiction.id === "sk" ? "Browse official services" : "Find your next step"} <ArrowRight size={19} aria-hidden="true" /></Link></div>
+      {jurisdiction.id === "sk" && <div className="footer-intro"><p>Saskatchewan services.<br />A place to start.</p><Link href="/services" className="pill-link">Browse official services <ArrowRight size={19} aria-hidden="true" /></Link></div>}
       <div className="footer-signature" aria-hidden="true">{jurisdiction.shortName}</div>
       <div className="footer-lower">
         {jurisdiction.id === "sk"
           ? <p>Independent pilot.<br /><span>AI answers may be incomplete or wrong. Check information at saskatchewan.ca.</span></p>
-          : <p>A service assistant pilot.<br /><span>Official services take it from here.</span></p>}
+          : <p>B.C. Digital Front Door pilot.<br /><span>Official services take it from here.</span></p>}
         <nav aria-label="Footer navigation"><Link href="/how-it-works">How it works</Link><Link href="/about#privacy">Privacy</Link><Link href="/about#accessibility">Accessibility</Link><Link href="/sources">Our sources</Link><Link href="/credits">{presentation.creditsTitle}</Link></nav>
         <a href={jurisdiction.helpChannel.url} className="footer-help">{presentation.helpLabel} <ArrowUpRight size={16} aria-hidden="true" /></a>
       </div>

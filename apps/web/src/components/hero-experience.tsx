@@ -56,7 +56,7 @@ function PhotographicHero() {
       <div className="hero-stage">
         <div className="hero-introduction">
           <h1 id="home-heading">Hello, <span>{presentation.greeting}</span></h1>
-          <p>Whatever your next step, start here.</p>
+          <p>{isSaskatchewan ? "Whatever your next step, start here." : "Your Digital Front Door to B.C. government services."}</p>
         </div>
         <div className="photo-story" ref={ref} data-example={step}>
           <AnimatePresence initial={false}>
@@ -74,16 +74,16 @@ function PhotographicHero() {
             </button> : <Link className="photo-question" href="/services"><span>{presentation.serviceIntro}</span><span className="example-action">Browse official services <ArrowRight size={19} aria-hidden="true" /></span></Link>}
           </div>
         </div>
-        <div className="example-controls" role="group" aria-label={isSaskatchewan ? "Explore Saskatchewan photographs" : "Explore example journeys"}>
-          <span>{isSaskatchewan ? "Places across Saskatchewan." : "Everyday questions. A clearer way forward."}</span>
+        <div className={`example-controls${isSaskatchewan ? "" : " example-controls-centered"}`} role="group" aria-label={isSaskatchewan ? "Explore Saskatchewan photographs" : "Explore example journeys"}>
+          {isSaskatchewan && <span>Places across Saskatchewan.</span>}
           <div><Button variant="ghost" size="icon" aria-label={`Previous ${slideLabel}`} onClick={() => move(-1)}><ArrowLeft size={18} aria-hidden="true" /></Button>
             <span className="example-count" aria-live={paused || reduced ? "polite" : "off"} aria-atomic="true">{String(step + 1).padStart(2, "0")} <span>/ {String(heroImages.length).padStart(2, "0")}</span></span>
             <Button variant="ghost" size="icon" aria-label={`Next ${slideLabel}`} onClick={() => move(1)}><ArrowRight size={18} aria-hidden="true" /></Button>
             <Button variant="ghost" size="icon" aria-label={paused || reduced ? (isSaskatchewan ? "Play slideshow" : "Play examples") : (isSaskatchewan ? "Pause slideshow" : "Pause examples")} disabled={!!reduced || !!draft || busy || inputFocused} onClick={() => setPaused(!paused)}>{paused || reduced ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}</Button></div>
         </div>
-        <ConversationStarters heading="Ask the assistant" />
+        <ConversationStarters heading={isSaskatchewan ? "Ask the assistant" : "Ask the Digital Front Door"} />
       </div>
-      <p className="hero-trust">{isSaskatchewan ? "Start with official Saskatchewan service information." : <>A little guidance goes a long way.<br />Explore official information, prepare your plan, and take the next step with confidence.</>}</p>
+      <p className="hero-trust">{isSaskatchewan ? "Start with official Saskatchewan service information." : <>One Digital Front Door to B.C. services.<br />Find official information, prepare your next steps, and connect directly to the right service.</>}</p>
       <noscript><p className="no-script-guidance">The interactive assistant needs JavaScript. <Link href="/services">Browse official services instead.</Link></p></noscript>
     </section>
   );

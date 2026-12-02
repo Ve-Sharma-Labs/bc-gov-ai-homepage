@@ -154,7 +154,7 @@ test("a failed photograph does not block the guided journey", async ({ page }) =
 
 test("illustrations can pause without concealing their explanation", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await ready(page);
+  await page.goto("/how-it-works");
   const scene = page.locator(".scene-sources");
   await scene.scrollIntoViewIfNeeded();
   await expect(scene.locator(".scene-frame")).toHaveAttribute("data-playing", "true");

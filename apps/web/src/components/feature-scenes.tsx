@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { motion } from "motion/react";
 import { ArrowRight, ArrowUpRight, Check, CheckCheck, FileText, MapPin, Pause, Play, ShieldCheck } from "lucide-react";
 import { useScenePlayback } from "@/lib/use-scene-playback";
@@ -93,13 +92,4 @@ function FeatureScene({ kind }: { kind: SceneKind }) {
 export function FeatureScenes({ compact = false }: { compact?: boolean }) {
   const kinds: SceneKind[] = compact ? ["sources", "checklist"] : ["sources", "checklist", "locations", "handoff"];
   return <div className="feature-grid">{kinds.map((kind) => <BlurFade key={kind}><FeatureScene kind={kind} /></BlurFade>)}</div>;
-}
-
-export function HowItWorksInvitation() {
-  return <section className="editorial-invitation site-container">
-    <h2>Government information.<br />A little more human.</h2>
-    <p>Less time finding your way. More time getting on with your day.</p>
-    <Link href="/how-it-works" className="pill-link">See how it works <ArrowRight size={18} /></Link>
-    <FeatureScenes compact />
-  </section>;
 }

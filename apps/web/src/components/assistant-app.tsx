@@ -5,7 +5,6 @@ import { useEffect, useRef } from "react";
 import { ArrowLeft, ArrowRight, Info } from "lucide-react";
 import { useAssistant } from "./assistant-provider";
 import { HeroExperience } from "./hero-experience";
-import { HowItWorksInvitation } from "./feature-scenes";
 import { JourneyCards } from "./journeys";
 import { LocationFinder } from "./locations";
 import { ResetDialog } from "./reset-dialog";
@@ -39,7 +38,7 @@ export function AssistantApp() {
   const sourceIds = new Set(selected ? [...selected.sourceIds, ...selected.steps.flatMap((step) => step.sourceIds), ...selected.handoffs.flatMap((handoff) => handoff.sourceIds)] : []);
   const selectedSources = catalog?.sources.filter((source) => sourceIds.has(source.id)) ?? [];
   const journeys = <section className="journeys-section site-container" id="journeys" aria-labelledby="journeys-heading">
-    <div className="section-heading"><div><h2 id="journeys-heading">{workspace ? "Another question, another next step." : "A few good places to start."}</h2><p>Real information. Practical plans. You take it from here.</p></div><Link className="browse-link" href="/services">All services <ArrowRight size={18} aria-hidden="true" /></Link></div>
+    <div className="section-heading"><div><h2 id="journeys-heading">Quick Links</h2></div><Link className="browse-link" href="/services">All services <ArrowRight size={18} aria-hidden="true" /></Link></div>
     {catalog && <JourneyCards journeys={catalog.journeys} onSelect={selectJourney} disabled={busy} />}
     {loading && !catalog && <p className="catalog-loading" role="status">Loading the service catalogue...</p>}
     {catalogError && <div className="catalog-error" role="status"><Info size={20} /><div><p>{catalogError}</p><Button variant="link" onClick={() => { void load(); }}>Try again</Button></div></div>}
@@ -50,7 +49,7 @@ export function AssistantApp() {
       <HeroExperience />
       <p className="connection-status">{loading ? "Checking available services..." : jurisdiction.features.guidedJourneys ? connectionStatus : serviceConnectionStatus}<Link href="/about#how-it-works">About this pilot</Link></p>
       {!!state.messages.length && <p className="connection-status"><Link href="/chat">Return to your conversation <ArrowRight size={16} aria-hidden="true" /></Link></p>}
-      {jurisdiction.features.guidedJourneys ? <><HowItWorksInvitation />{journeys}</> : <section className="journeys-section site-container" aria-labelledby="availability-heading">
+      {jurisdiction.features.guidedJourneys ? journeys : <section className="journeys-section site-container" aria-labelledby="availability-heading">
         <h2 id="availability-heading">Find {jurisdiction.shortName} services.</h2>
         <p>{presentation.emptyJourneys}</p>
         {catalogError && <p role="status">{catalogError}</p>}
