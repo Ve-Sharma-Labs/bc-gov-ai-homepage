@@ -12,8 +12,16 @@ permissions:
 
 jobs:
   browser:
-    name: BC Gov App - Browser E2E (Desktop & Mobile)
+    name: ${{ matrix.government }} App - Browser E2E (Desktop & Mobile)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - jurisdiction: bc
+            government: BC Gov
+          - jurisdiction: sk
+            government: SK Gov
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,28 +42,43 @@ jobs:
           npm --prefix apps/web ci
           npx --no-install playwright install --with-deps chromium
       - name: Baseline
+        if: matrix.jurisdiction == 'bc'
         run: npm run test:e2e
         env:
           NEXT_TELEMETRY_DISABLED: "1"
       - name: Context Discovery
+        if: matrix.jurisdiction == 'bc'
         run: npm run test:e2e
         env:
           NEXT_TELEMETRY_DISABLED: "1"
           CONVERSATION_DISCOVERY_ENABLED: "true"
       - name: AI Conversation
+        if: matrix.jurisdiction == 'bc'
         run: npm run test:e2e
         env:
           NEXT_TELEMETRY_DISABLED: "1"
           AI_CONVERSATION_ENABLED: "true"
       - name: Task Assistance
+        if: matrix.jurisdiction == 'bc'
         run: npm run test:e2e
         env:
           NEXT_TELEMETRY_DISABLED: "1"
           TASK_ASSISTANCE_ENABLED: "true"
+      - name: Pin the reviewed source rights record
+        if: matrix.jurisdiction != 'bc'
+        run: echo "OPERATION_RIGHTS_REVIEW_SHA256=$(sha256sum "jurisdictions/$JURISDICTION/ingestion/rights/review.json" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+        env:
+          JURISDICTION: ${{ matrix.jurisdiction }}
+      - name: Jurisdiction presentation
+        if: matrix.jurisdiction != 'bc'
+        run: npx --no-install playwright test tests/browser/jurisdiction.spec.mjs
+        env:
+          JURISDICTION: ${{ matrix.jurisdiction }}
+          NEXT_TELEMETRY_DISABLED: "1"
       - name: Upload browser failure evidence
         uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: browser-failure-evidence
+          name: browser-failure-evidence-${{ matrix.jurisdiction }}
           path: test-results
           retention-days: 7

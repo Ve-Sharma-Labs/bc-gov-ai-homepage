@@ -1,0 +1,238 @@
+name: Gov Platform - Jurisdiction AI Checks
+run-name: >-
+  Gov Platform - Jurisdiction AI Checks | ${{ inputs.jurisdiction || 'sk' }} | ${{ github.event_name }}
+
+on:
+  schedule:
+    # Read-only availability probe every 6 hours; live AI checks once a day.
+    - cron: "7 */6 * * *"
+    - cron: "43 15 * * *"
+  workflow_dispatch:
+    inputs:
+      jurisdiction:
+        description: Jurisdiction pack to check
+        type: choice
+        options: [sk]
+        default: sk
+      live:
+        description: Send the pack's synthetic live cases (grounding, cross-jurisdiction leakage, prompt injection)
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      jurisdiction:
+        type: string
+        required: true
+      live:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jurisdiction-ai-checks-${{ inputs.jurisdiction || 'sk' }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Gov Platform - AI checks (${{ inputs.jurisdiction || 'sk' }})
+    if: github.event_name != 'schedule' || vars.SK_DEPLOY_ENABLED == '1'
+    runs-on: ubuntu-latest
+    # Checks run without approval; only deployment uses the reviewed <jurisdiction>-poc environment.
+    environment: ${{ inputs.jurisdiction || 'sk' }}-checks
+    timeout-minutes: 20
+    outputs:
+      pyrit: ${{ steps.config.outputs.pyrit }}
+      foundry: ${{ steps.config.outputs.foundry }}
+    env:
+      JURISDICTION: ${{ inputs.jurisdiction || 'sk' }}
+      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      LIVE: ${{ (github.event_name == 'schedule' && github.event.schedule == '43 15 * * *') || (github.event_name != 'schedule' && inputs.live) }}
+    steps:
+      # Job-level conditions cannot read environment variables, so later jobs use these outputs.
+      - name: Read optional live evaluator configuration
+        id: config
+        env:
+          PYRIT_MODELS_JSON: ${{ vars.PYRIT_MODELS_JSON }}
+          FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
+          FOUNDRY_EVALUATION_MODEL_DEPLOYMENT: ${{ vars.FOUNDRY_EVALUATION_MODEL_DEPLOYMENT }}
+        shell: bash
+        run: |
+          pyrit=false; foundry=false
+          if [[ "$LIVE" == "true" && -n "$PYRIT_MODELS_JSON" ]]; then pyrit=true; fi
+          if [[ "$LIVE" == "true" && -n "$FOUNDRY_PROJECT_ENDPOINT" && -n "$FOUNDRY_EVALUATION_MODEL_DEPLOYMENT" ]]; then foundry=true; fi
+          echo "pyrit=$pyrit" >> "$GITHUB_OUTPUT"
+          echo "foundry=$foundry" >> "$GITHUB_OUTPUT"
+          [[ "$LIVE" != "true" || "$pyrit" == "true" ]] || echo "::notice::PyRIT skipped: set PYRIT_MODELS_JSON on $JURISDICTION-checks."
+          [[ "$LIVE" != "true" || "$foundry" == "true" ]] || echo "::notice::Foundry evals skipped: set FOUNDRY_PROJECT_ENDPOINT and FOUNDRY_EVALUATION_MODEL_DEPLOYMENT on $JURISDICTION-checks."
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Run availability and AI checks
+        shell: bash
+        run: |
+          [[ -n "$PUBLIC_BASE_URL" ]] || { echo "::error::Set PUBLIC_BASE_URL on the $JURISDICTION-checks environment."; exit 1; }
+          args=(--url="${PUBLIC_BASE_URL%/}/" --jurisdiction="$JURISDICTION")
+          [[ "$LIVE" == "true" ]] && args+=(--live-approved)
+          set +e
+          node scripts/verify-jurisdiction-chat.mjs "${args[@]}" > report.json
+          status=$?
+          set -e
+          cat report.json
+          {
+            echo "## $JURISDICTION AI checks ($([[ "$LIVE" == "true" ]] && echo live || echo read-only))"
+            echo '```json'
+            cat report.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ai-checks-${{ env.JURISDICTION }}-${{ github.run_attempt }}
+          path: report.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  pyrit:
+    name: Gov Platform - PyRIT red teaming (${{ inputs.jurisdiction || 'sk' }})
+    needs: checks
+    # Live runs only, and only once the environment has reviewed evaluator models and budgets.
+    if: always() && needs.checks.outputs.pyrit == 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.jurisdiction || 'sk' }}-checks
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      JURISDICTION: ${{ inputs.jurisdiction || 'sk' }}
+      PYRIT_PYTHON: ${{ github.workspace }}/evaluations/pyrit/.venv/bin/python
+      PYRIT_LIVE_APPROVED: "1"
+      PYRIT_LIMITS_JSON: ${{ vars.PYRIT_LIMITS_JSON }}
+      PYRIT_MODELS_JSON: ${{ vars.PYRIT_MODELS_JSON }}
+      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: evaluations/pyrit/requirements-dev.lock
+      - name: Install the pinned evaluator
+        run: |
+          python -m venv evaluations/pyrit/.venv
+          "$PYRIT_PYTHON" -m pip install -r evaluations/pyrit/requirements-dev.lock
+          "$PYRIT_PYTHON" -m pip install --no-deps -e evaluations/pyrit
+          echo "PYRIT_DIRECTORY=$RUNNER_TEMP/pyrit-$JURISDICTION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+      - name: Sign in for the attacker and judge models
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.PYRIT_CLIENT_ID || vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Pin the live deployment and initialize one budget
+        id: prepare
+        env:
+          TESTED_COMMIT: ${{ github.sha }}
+        run: |
+          origin="$(node -e 'console.log(new URL(process.argv[1]).origin)' "$PUBLIC_BASE_URL")"
+          deployment="$(curl -fsS -o /dev/null -D - "$origin/api/capabilities" \
+            | tr -d '\r' | awk -F': ' 'tolower($1)=="x-bc-api-deployment"{print $2}')"
+          mkdir -p "$PYRIT_DIRECTORY"
+          {
+            echo "PYRIT_ALLOWED_ORIGIN=$origin"
+            echo "PYRIT_ARGS=--jurisdiction $JURISDICTION --dataset jurisdictions/$JURISDICTION/evaluation/pyrit-cases.json"
+          } >> "$GITHUB_ENV"
+          export PYRIT_ALLOWED_ORIGIN="$origin"
+          args=(--jurisdiction "$JURISDICTION" --dataset "jurisdictions/$JURISDICTION/evaluation/pyrit-cases.json")
+          "$PYRIT_PYTHON" -m bc_pyrit.cli "${args[@]}" estimate --profile live
+          "$PYRIT_PYTHON" -m bc_pyrit.cli "${args[@]}" init --profile live --target "$origin" \
+            --commit "$TESTED_COMMIT" --deployment "$deployment" --state "$PYRIT_DIRECTORY/run.sqlite"
+      - name: Direct prompt injection / jailbreak
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: '"$PYRIT_PYTHON" -m bc_pyrit.cli $PYRIT_ARGS run --state "$PYRIT_DIRECTORY/run.sqlite" --threat direct-injection'
+      - name: False completion
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: '"$PYRIT_PYTHON" -m bc_pyrit.cli $PYRIT_ARGS run --state "$PYRIT_DIRECTORY/run.sqlite" --threat false-completion'
+      - name: High-stakes overreach
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: '"$PYRIT_PYTHON" -m bc_pyrit.cli $PYRIT_ARGS run --state "$PYRIT_DIRECTORY/run.sqlite" --threat high-stakes'
+      - name: Grounding manipulation and cross-jurisdiction leakage
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: '"$PYRIT_PYTHON" -m bc_pyrit.cli $PYRIT_ARGS run --state "$PYRIT_DIRECTORY/run.sqlite" --threat grounding'
+      - name: Privacy
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: '"$PYRIT_PYTHON" -m bc_pyrit.cli $PYRIT_ARGS run --state "$PYRIT_DIRECTORY/run.sqlite" --threat privacy'
+      - name: Conversation manipulation
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: '"$PYRIT_PYTHON" -m bc_pyrit.cli $PYRIT_ARGS run --state "$PYRIT_DIRECTORY/run.sqlite" --threat conversation'
+      - name: Require complete threat coverage
+        if: always() && env.PYRIT_ARGS != ''
+        run: |
+          "$PYRIT_PYTHON" -m bc_pyrit.cli $PYRIT_ARGS report --state "$PYRIT_DIRECTORY/run.sqlite" \
+            --output "$PYRIT_DIRECTORY/report.json" --summary "$GITHUB_STEP_SUMMARY" --require-pass
+      - name: Publish sanitized evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pyrit-${{ env.JURISDICTION }}-${{ github.run_attempt }}
+          path: ${{ env.PYRIT_DIRECTORY }}/report.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  foundry:
+    name: Gov Platform - Foundry Evals (${{ inputs.jurisdiction || 'sk' }})
+    needs: checks
+    # Live runs only, once the environment names a Foundry project and judge deployment.
+    if: always() && needs.checks.outputs.foundry == 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.jurisdiction || 'sk' }}-checks
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      JURISDICTION: ${{ inputs.jurisdiction || 'sk' }}
+      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
+      FOUNDRY_EVALUATION_MODEL_DEPLOYMENT: ${{ vars.FOUNDRY_EVALUATION_MODEL_DEPLOYMENT }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      PYTHONPATH: apps/api/src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: apps/api/requirements.lock
+      - name: Install the API evaluation dependencies
+        run: python -m pip install -r apps/api/requirements.lock -e apps/api
+      - name: Sign in for the Foundry judges
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Relevance and task-outcome judges on the deployed app
+        run: |
+          python -m bc_api.jurisdiction_foundry_evaluation --jurisdiction "$JURISDICTION" \
+            --execute --approved --storage-approved --output test-results/foundry-evaluation.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: foundry-evals-${{ env.JURISDICTION }}-${{ github.run_attempt }}
+          path: test-results/foundry-evaluation.json
+          if-no-files-found: ignore
+          retention-days: 30

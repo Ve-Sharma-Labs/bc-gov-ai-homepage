@@ -56,6 +56,13 @@ test("generic deployment and public provisioning cannot bypass the release workf
   assert.ok(hooks.includes("--operation=provision"));
 });
 
+test("conflicting release commit inputs are rejected", () => {
+  const conflict = deploymentBlockers({ AZURE_RELEASE_COMMIT: "a".repeat(40), RELEASE_COMMIT: "b".repeat(40) }, "prepare");
+  assert.ok(conflict.some((message) => message.includes("must identify the same source commit")));
+  const matching = deploymentBlockers({ AZURE_RELEASE_COMMIT: "a".repeat(40), RELEASE_COMMIT: "a".repeat(40) }, "prepare");
+  assert.ok(!matching.some((message) => message.includes("must identify the same source commit")));
+});
+
 test("report-only GH-AW runs consume sanitized artifacts without another scan", () => {
   const report = read(".github/workflows/live-conversation-regression.md");
   assert.ok(report.includes("node scripts/pyrit-report.mjs"));

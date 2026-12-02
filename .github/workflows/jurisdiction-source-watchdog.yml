@@ -1,0 +1,78 @@
+name: Gov Platform - Source Health Watchdog
+run-name: >-
+  Gov Platform - Source Health Watchdog | ${{ inputs.jurisdiction || 'sk' }} | ${{ github.event_name }}
+
+# Read-only: polls the deployed app's reported source health. It never contacts publisher sites.
+on:
+  schedule:
+    - cron: "29 13 * * *"
+  workflow_dispatch:
+    inputs:
+      jurisdiction:
+        description: Jurisdiction deployment to check
+        type: choice
+        options: [sk]
+        default: sk
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: source-health-watchdog-${{ inputs.jurisdiction || 'sk' }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Gov Platform - Source health (${{ inputs.jurisdiction || 'sk' }})
+    if: github.event_name != 'schedule' || vars.SK_DEPLOY_ENABLED == '1'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.jurisdiction || 'sk' }}-checks
+    timeout-minutes: 10
+    env:
+      JURISDICTION: ${{ inputs.jurisdiction || 'sk' }}
+      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check source health and open or update one issue
+        shell: bash
+        run: |
+          [[ -n "$PUBLIC_BASE_URL" ]] || { echo "::error::Set PUBLIC_BASE_URL on the $JURISDICTION-checks environment."; exit 1; }
+          set +e
+          node scripts/jurisdiction-source-watchdog.mjs --url="${PUBLIC_BASE_URL%/}/" \
+            --jurisdiction="$JURISDICTION" --warn-days=14 > report.json
+          status=$?
+          set -e
+          cat report.json
+          healthy=$(jq -r '.healthy' report.json)
+          {
+            echo "### $JURISDICTION source health: $([[ "$healthy" == "true" ]] && echo healthy || echo needs attention)"
+            jq -r '.findings[] | "- " + .' report.json
+          } >> "$GITHUB_STEP_SUMMARY"
+          [[ "$healthy" == "true" ]] && exit 0
+          title="Source health needs attention: $JURISDICTION"
+          body=$(jq -r --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" '[
+            "The deployed `\(.jurisdiction)` app reports source health problems.", "",
+            (.findings[] | "- " + .), "",
+            "Deployment: `\(.deployment // "unknown")`", "Run: \($run)", "",
+            "Refresh the reviewed sources with the jurisdiction indexing workflow, or renew the source review, then redeploy."
+          ] | join("\n")' report.json)
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number')
+          if [[ -n "$existing" ]]; then gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
+          # An unreachable app fails the run; known source findings are tracked in the issue.
+          [[ $status -eq 1 ]] && exit 1
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-health-${{ env.JURISDICTION }}-${{ github.run_attempt }}
+          path: report.json
+          if-no-files-found: ignore
+          retention-days: 30

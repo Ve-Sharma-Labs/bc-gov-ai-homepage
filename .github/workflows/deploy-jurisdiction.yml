@@ -1,0 +1,151 @@
+name: Gov Platform - Jurisdiction Deployment
+run-name: >-
+  Gov Platform - Jurisdiction Deployment | ${{ inputs.jurisdiction }} | ${{ github.ref_name }}
+
+# Reusable per-government deployment. Each government supplies its own GitHub
+# environment holding AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID,
+# AZURE_RESOURCE_GROUP, AZURE_REGISTRY_NAME, AZURE_API_APP, AZURE_WEB_APP and PUBLIC_BASE_URL.
+on:
+  workflow_call:
+    inputs:
+      jurisdiction:
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      rollback_api_image:
+        type: string
+        default: ""
+      rollback_web_image:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  check:
+    name: Gov Platform - Check Jurisdiction Pack
+    if: inputs.rollback_api_image == '' && inputs.rollback_web_image == ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check the pack, rights pin and expiry
+        run: node scripts/jurisdiction-check.mjs "${{ inputs.jurisdiction }}"
+
+  deploy:
+    name: Gov Platform - Build, Deploy and Verify
+    needs: check
+    if: always() && (needs.check.result == 'success' || needs.check.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      JURISDICTION: ${{ inputs.jurisdiction }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      REGISTRY: ${{ vars.AZURE_REGISTRY_NAME }}
+      API_APP: ${{ vars.AZURE_API_APP }}
+      WEB_APP: ${{ vars.AZURE_WEB_APP }}
+      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      ROLLBACK_API_IMAGE: ${{ inputs.rollback_api_image }}
+      ROLLBACK_WEB_IMAGE: ${{ inputs.rollback_web_image }}
+    steps:
+      - name: Set the job-owned registry login directory
+        run: echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require deployment settings
+        run: |
+          for name in RESOURCE_GROUP REGISTRY API_APP WEB_APP PUBLIC_BASE_URL; do
+            [ -n "${!name}" ] || { echo "::error::Missing environment variable for $name"; exit 1; }
+          done
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Record the running images for rollback
+        run: |
+          for component in api web; do
+            app=$([ "$component" = api ] && echo "$API_APP" || echo "$WEB_APP")
+            image=$(az containerapp show -g "$RESOURCE_GROUP" -n "$app" --query "properties.template.containers[0].image" -o tsv)
+            echo "PREVIOUS_${component^^}_IMAGE=$image" >> "$GITHUB_ENV"
+          done
+      - name: Build once and record registry digests
+        if: env.ROLLBACK_API_IMAGE == '' && env.ROLLBACK_WEB_IMAGE == ''
+        run: |
+          mkdir -p "$DOCKER_CONFIG"
+          az acr login --name "$REGISTRY"
+          rights="jurisdictions/$JURISDICTION/ingestion/rights/review.json"
+          rights_sha=$([ -f "$rights" ] && sha256sum "$rights" | cut -d' ' -f1 || true)
+          for component in api web; do
+            repository="gov-platform-$component"
+            tag="$JURISDICTION-$GITHUB_SHA"
+            docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --build-arg "JURISDICTION=$JURISDICTION" --build-arg "OPERATION_RIGHTS_REVIEW_SHA256=$rights_sha" \
+              --file "apps/$component/Dockerfile" --tag "$REGISTRY.azurecr.io/$repository:$tag" .
+            docker push "$REGISTRY.azurecr.io/$repository:$tag"
+            digest=$(az acr repository show --name "$REGISTRY" --image "$repository:$tag" --query digest -o tsv)
+            echo "NEW_${component^^}_IMAGE=$REGISTRY.azurecr.io/$repository@$digest" >> "$GITHUB_ENV"
+          done
+      - name: Use the requested rollback images
+        if: env.ROLLBACK_API_IMAGE != '' || env.ROLLBACK_WEB_IMAGE != ''
+        run: |
+          echo "NEW_API_IMAGE=${ROLLBACK_API_IMAGE:-$PREVIOUS_API_IMAGE}" >> "$GITHUB_ENV"
+          echo "NEW_WEB_IMAGE=${ROLLBACK_WEB_IMAGE:-$PREVIOUS_WEB_IMAGE}" >> "$GITHUB_ENV"
+      - name: Update only the container images
+        # A scoped image update keeps existing secrets, env vars and ingress unchanged.
+        run: |
+          az containerapp update -g "$RESOURCE_GROUP" -n "$API_APP" --image "$NEW_API_IMAGE" --output none
+          az containerapp update -g "$RESOURCE_GROUP" -n "$WEB_APP" --image "$NEW_WEB_IMAGE" --output none
+      - name: Verify the public deployment
+        id: smoke
+        run: |
+          base="${PUBLIC_BASE_URL%/}"
+          for attempt in $(seq 1 30); do
+            if curl -fsS "$base/api/capabilities" -o capabilities.json; then
+              if node -e '
+                const c = require("./capabilities.json");
+                const ok = c.jurisdiction === process.env.JURISDICTION && c.retrievalReady === true
+                  && (c.sourceHealth?.usableDocuments ?? 0) > 0;
+                process.exit(ok ? 0 : 1);'; then break; fi
+            fi
+            [ "$attempt" = 30 ] && { echo "::error::Capabilities never became ready"; cat capabilities.json || true; exit 1; }
+            sleep 20
+          done
+          bust="v=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for route in / /chat /services /about; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$base$route?$bust")
+            echo "$route -> $code"
+            [ "$code" = 200 ] || { echo "::error::$route returned $code"; exit 1; }
+          done
+      - name: Roll back to the previous images
+        if: failure() && steps.smoke.outcome == 'failure'
+        run: |
+          az containerapp update -g "$RESOURCE_GROUP" -n "$API_APP" --image "$PREVIOUS_API_IMAGE" --output none
+          az containerapp update -g "$RESOURCE_GROUP" -n "$WEB_APP" --image "$PREVIOUS_WEB_IMAGE" --output none
+          echo "::warning::Rolled back to $PREVIOUS_API_IMAGE and $PREVIOUS_WEB_IMAGE"
+      - name: Summarize the deployment
+        if: always()
+        run: |
+          {
+            echo "### $JURISDICTION deployment"
+            echo "| | Image |"
+            echo "|---|---|"
+            echo "| Previous API | \`${PREVIOUS_API_IMAGE:-unknown}\` |"
+            echo "| Previous web | \`${PREVIOUS_WEB_IMAGE:-unknown}\` |"
+            echo "| Deployed API | \`${NEW_API_IMAGE:-not deployed}\` |"
+            echo "| Deployed web | \`${NEW_WEB_IMAGE:-not deployed}\` |"
+            echo "| Public URL | $PUBLIC_BASE_URL |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove the job-owned registry login
+        if: always()
+        run: |
+          if [ -f "$DOCKER_CONFIG/config.json" ]; then rm -- "$DOCKER_CONFIG/config.json"; fi

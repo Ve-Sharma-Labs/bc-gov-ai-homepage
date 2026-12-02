@@ -1,0 +1,79 @@
+name: SK Gov Sources - Indexing
+run-name: >-
+  SK Gov Sources - Indexing | ${{ inputs.operation }} | ${{ github.ref_name }}
+
+# Manual only. Indexing for each government runs separately from its app deployment.
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: rights-status is read-only; acquire collects candidates for review; publish uploads a reviewed manifest
+        type: choice
+        options: [rights-status, acquire, publish-plan, publish]
+        default: rights-status
+      review_manifest:
+        description: Reviewed manifest path in the repository (publish-plan and publish only)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: index-sk
+  cancel-in-progress: false
+
+jobs:
+  index:
+    name: SK Gov Sources - Run Indexing Operation
+    runs-on: ubuntu-latest
+    environment: sk-poc
+    env:
+      JURISDICTION: sk
+      OPERATION: ${{ inputs.operation }}
+      REVIEW_MANIFEST: ${{ inputs.review_manifest }}
+      AZURE_SEARCH_ENDPOINT: ${{ vars.AZURE_SEARCH_ENDPOINT }}
+      AZURE_SEARCH_INDEX: ${{ vars.AZURE_SEARCH_INDEX }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Check the pack, rights pin and expiry
+        run: node scripts/jurisdiction-check.mjs sk
+      - name: Install ingestion
+        run: python -m pip install -e "ingestion[azure]"
+      - uses: azure/login@v2
+        if: inputs.operation != 'rights-status'
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Run the selected operation
+        run: |
+          export OPERATION_RIGHTS_REVIEW_SHA256=$(sha256sum jurisdictions/sk/ingestion/rights/review.json | cut -d' ' -f1)
+          case "$OPERATION" in
+            rights-status) python -m bc_ingestion rights-status --jurisdiction sk ;;
+            acquire) python -m bc_ingestion programme --jurisdiction sk --acquire ;;
+            publish-plan|publish)
+              [ -f "$REVIEW_MANIFEST" ] || { echo "::error::review_manifest must name a committed reviewed manifest"; exit 1; }
+              if [ "$OPERATION" = publish ]; then
+                INGESTION_PUBLISH_ENABLED=true python -m bc_ingestion publish --jurisdiction sk \
+                  --review-manifest "$REVIEW_MANIFEST" --credential azure-cli --execute --approved
+              else
+                python -m bc_ingestion publish --jurisdiction sk --review-manifest "$REVIEW_MANIFEST"
+              fi ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.operation != 'rights-status'
+        with:
+          name: sk-indexing-${{ inputs.operation }}-${{ github.run_attempt }}
+          path: ingestion/.generated/sk/
+          if-no-files-found: ignore
+          retention-days: 14

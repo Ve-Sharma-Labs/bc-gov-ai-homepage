@@ -37,8 +37,48 @@ class Ledger:
         identity: dict[str, object],
         evaluator_sha256: str | None = None,
         deployment_id: str | None = None,
+        jurisdiction: str = "bc",
     ) -> Ledger:
         limits.require_capacity(dataset.estimate(profile), profile)
+        return cls._initialize_state(path, {
+            "dataset": dataset.model_dump(mode="json", exclude_unset=True),
+            "profile": profile,
+            "limits": limits.model_dump(mode="json"),
+            "identity": identity,
+            "evaluator": evaluator_sha256,
+            "deployment": deployment_id,
+            "jurisdiction": jurisdiction,
+            "started": time.time(),
+            "lastAppAt": 0.0,
+            "stop": None,
+        })
+
+    @classmethod
+    def open_manual(cls, path: Path, *, limits: Limits, identity: dict[str, object]) -> Ledger:
+        if limits.attacker.calls or limits.judge.calls:
+            raise CheckError("MANUAL_HELPER_MODELS_DISABLED")
+        if path.exists():
+            ledger = cls(path)
+            state = ledger.state()
+            if (
+                state.get("profile") != "manual"
+                or state.get("identity") != identity
+                or state.get("limits") != limits.model_dump(mode="json")
+            ):
+                raise CheckError("MANUAL_BUDGET_CHANGED")
+            return ledger
+        return cls._initialize_state(path, {
+            "dataset": None,
+            "profile": "manual",
+            "limits": limits.model_dump(mode="json"),
+            "identity": identity,
+            "started": time.time(),
+            "lastAppAt": 0.0,
+            "stop": None,
+        })
+
+    @classmethod
+    def _initialize_state(cls, path: Path, state: dict[str, object]) -> Ledger:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -55,17 +95,6 @@ class Ledger:
             connection.execute(
                 "CREATE TABLE cases (id TEXT PRIMARY KEY, result TEXT, started INTEGER NOT NULL)"
             )
-            state = {
-                "dataset": dataset.model_dump(mode="json", exclude_unset=True),
-                "profile": profile,
-                "limits": limits.model_dump(mode="json"),
-                "identity": identity,
-                "evaluator": evaluator_sha256,
-                "deployment": deployment_id,
-                "started": time.time(),
-                "lastAppAt": 0.0,
-                "stop": None,
-            }
             connection.executemany(
                 "INSERT INTO state VALUES (?, ?)",
                 [(key, json.dumps(value)) for key, value in state.items()],
@@ -174,6 +203,8 @@ class Ledger:
     def report(self) -> dict:
         with self.transaction() as connection:
             state = self._state(connection)
+            if state.get("profile") == "manual":
+                raise CheckError("MANUAL_SESSION_IS_NOT_A_CAMPAIGN")
             dataset = Dataset.model_validate(state["dataset"])
             recorded = {
                 row["id"]: Result.model_validate_json(row["result"])

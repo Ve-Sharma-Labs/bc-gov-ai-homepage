@@ -15,12 +15,19 @@ const ci = {
   "ci-containers.yml": "BC Gov App - Container Build & Smoke Tests",
   "automation-validation.yml": "BC Gov Automation - Tooling & Workflow Validation",
   "ci-pyrit.yml": "PyRIT - Offline red-teaming checks",
+  "ci-pyrit-local.yml": "PyRIT - Local data and setup contracts",
 };
 const operations = {
   "azure-pilot.yml": "BC Gov App - Azure Deployment",
   "foundry-evals.yml": "BC Gov App - Foundry Evals (Relevance & Task Outcomes)",
   "official-source-collection.yml": "BC Gov Sources - Collection",
   "pyrit-ai-red-teaming.yml": "PyRIT - AI red teaming",
+  "deploy-jurisdiction.yml": "Gov Platform - Jurisdiction Deployment",
+  "deploy-sk.yml": "SK Gov App - Azure Deployment",
+  "index-sk.yml": "SK Gov Sources - Indexing",
+  "rights-expiry.yml": "Gov Platform - Source Rights Expiry Watch",
+  "jurisdiction-ai-checks.yml": "Gov Platform - Jurisdiction AI Checks",
+  "jurisdiction-source-watchdog.yml": "Gov Platform - Source Health Watchdog",
 };
 const agents = {
   "conversation-regression.md": "BC Gov Agents - PR Conversation QA",
@@ -30,6 +37,7 @@ const agents = {
   "bug-regression-fix.md": "BC Gov Agents - Bug Fix (Automatic)",
   "bug-to-regression-fix.md": "BC Gov Agents - Conversation Bug Fix (Opt-in)",
   "coding-agent-evals.md": "BC Gov Agents - Coding Agent Evals",
+  "sk-live-conversation-qa.md": "SK Gov Agents - Live Conversation QA",
 };
 
 const source = (file) => readFileSync(path.join(directory, file), "utf8").replaceAll("\r\n", "\n");
@@ -66,6 +74,9 @@ test("ordinary CI runs once per PR update and on main pushes with read-only perm
     const text = source(file);
     if (file === "ci-pyrit.yml") {
       assert.match(section(text, "on"), /^on:\n  push:\n    branches: \[main\]\n  pull_request:\n  workflow_call:/);
+    } else if (file === "ci-pyrit-local.yml") {
+      assert.match(section(text, "on"), /pull_request:\n    paths:/);
+      assert.match(section(text, "on"), /push:\n    branches: \[main\]\n    paths:/);
     } else {
       assert.equal(section(text, "on"), "on:\n  push:\n    branches: [main]\n  pull_request:", file);
     }
@@ -73,19 +84,25 @@ test("ordinary CI runs once per PR update and on main pushes with read-only perm
     const jobs = section(text, "jobs");
     const count = [...jobs.matchAll(/^  [\w-]+:\n/gm)].length;
     assert.ok(count > 0, file);
-    assert.equal([...jobs.matchAll(/^    name: (?:BC Gov|PyRIT -) .+$/gm)].length, count, file);
+    assert.equal([...jobs.matchAll(/^    name: (?:BC Gov|SK Gov|PyRIT -|\$\{\{ matrix\.government \}\}) .+$/gm)].length,
+      count, file);
   }
 });
 
+const jobBlocks = (text) => section(text, "jobs").split(/\n(?=  [\w-]+:\n)/).slice(1);
+const matrixEntries = (job) => job.split(/\n          - /).slice(1).map((entry) => Object.fromEntries(
+  entry.split("\n").map((line) => line.trim().match(/^([\w-]+): (.+)$/)).filter(Boolean)
+    .map(([, key, value]) => [key, value])));
+const expandedNames = (job) => [...job.matchAll(/^    name: (.+)$/gm)].flatMap(([, name]) =>
+  name.includes("${{ matrix.")
+    ? matrixEntries(job).map((entry) => name.replace(/\$\{\{ matrix\.([\w-]+) \}\}/g, (_, key) => {
+      assert.ok(entry[key], `${name} needs matrix.${key}`);
+      return entry[key];
+    }))
+    : [name]);
+
 test("expanded CI check names identify components instead of matrix commands and paths", () => {
-  const names = Object.keys(ci).flatMap((file) => {
-    const text = source(file);
-    return [...text.matchAll(/^    name: (.+)$/gm)].flatMap(([, name]) =>
-      name.includes("${{ matrix.label }}")
-        ? [...text.matchAll(/^            label: (.+)$/gm)].map(([, label]) =>
-          name.replace("${{ matrix.label }}", label))
-        : [name]);
-  });
+  const names = Object.keys(ci).flatMap((file) => jobBlocks(source(file)).flatMap(expandedNames));
   assert.deepEqual(names.sort(), [
     "BC Gov Automation - Tooling Tests",
     "BC Gov Web - Unit & Component Tests",
@@ -98,6 +115,11 @@ test("expanded CI check names identify components instead of matrix commands and
     "BC Gov App - Ingestion Container",
     "BC Gov Automation - Compile & Validate Workflows",
     "PyRIT - Offline threat checks",
+    "PyRIT - Local data and setup contracts",
+    "SK Gov Web - Type Check & Build",
+    "SK Gov App - Browser E2E (Desktop & Mobile)",
+    "SK Gov App - API Container",
+    "SK Gov App - Web Container",
   ].sort());
 });
 
@@ -167,7 +189,7 @@ test("browser CI retains all four offline profiles and failure evidence", () => 
   const browser = source("ci-e2e.yml");
   assert.equal([...browser.matchAll(/run: npm run test:e2e$/gm)].length, 4);
   for (const label of ["Baseline", "Context Discovery", "AI Conversation", "Task Assistance"]) {
-    assert.ok(browser.includes(`- name: ${label}\n        run: npm run test:e2e`));
+    assert.ok(browser.includes(`- name: ${label}\n        if: matrix.jurisdiction == 'bc'\n        run: npm run test:e2e`));
   }
   for (const flag of ["CONVERSATION_DISCOVERY_ENABLED", "AI_CONVERSATION_ENABLED", "TASK_ASSISTANCE_ENABLED"]) {
     assert.ok(browser.includes(`${flag}: "true"`), flag);
@@ -179,15 +201,28 @@ test("browser CI retains all four offline profiles and failure evidence", () => 
   assert.doesNotMatch(browser, /LIVE_GROUNDED_EVAL|PILOT_BASE_URL|azd deploy/);
 });
 
-test("container CI retains all three offline target-platform smoke checks and never publishes", () => {
+test("BC and SK CI legs share one jurisdiction matrix per workflow", () => {
+  for (const file of ["ci-web-build.yml", "ci-e2e.yml", "ci-containers.yml"]) {
+    const jobs = jobBlocks(source(file));
+    assert.equal(jobs.length, 1, file);
+    assert.ok(jobs[0].includes("fail-fast: false"), file);
+    assert.deepEqual([...new Set(matrixEntries(jobs[0]).map((entry) => entry.jurisdiction))], ["bc", "sk"], file);
+  }
+});
+
+test("container CI retains every offline target-platform smoke check and never publishes", () => {
   const containers = source("ci-containers.yml");
-  assert.deepEqual([...containers.matchAll(/- component: (.+)$/gm)].map(([, component]) => component),
-    ["api", "web", "ingestion"]);
+  const [job] = jobBlocks(containers);
+  assert.deepEqual(matrixEntries(job).map((entry) => `${entry.jurisdiction}/${entry.component}`),
+    ["bc/api", "bc/web", "bc/ingestion", "sk/api", "sk/web"]);
+  assert.ok(job.includes('--build-arg JURISDICTION="$JURISDICTION"'));
   for (const dockerfile of ["apps/api/Dockerfile", "apps/web/Dockerfile", "ingestion/Dockerfile"]) {
     assert.ok(containers.includes(`dockerfile: ${dockerfile}`));
   }
   assert.ok(containers.includes("docker build --platform linux/amd64"));
-  assert.equal([...containers.matchAll(/docker run --rm --network none/g)].length, 3);
+  const checks = [...job.matchAll(/if: matrix\.jurisdiction == '(\w+)' && matrix\.component == '(\w+)'\n.*\n.*docker run --rm --network none/g)]
+    .map(([, jurisdiction, component]) => `${jurisdiction}/${component}`);
+  assert.deepEqual(checks, ["bc/api", "bc/web", "bc/ingestion", "sk/api", "sk/web"]);
   assert.doesNotMatch(containers, /docker (?:push|login)|azd deploy|--push/);
 });
 

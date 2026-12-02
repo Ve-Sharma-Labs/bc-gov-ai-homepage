@@ -21,6 +21,8 @@ jobs:
           node-version: "24"
       - name: Run tooling and workflow contract tests
         run: npm run test:tooling
+      - name: Check every jurisdiction pack, rights pin and expiry
+        run: node scripts/jurisdiction-check.mjs
   agentic-workflows:
     name: BC Gov Automation - Compile & Validate Workflows
     runs-on: ubuntu-latest
